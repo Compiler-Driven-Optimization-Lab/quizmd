@@ -1,0 +1,57 @@
+title: Left out
+published: false
+points_possible: 3
+instructions: "<p>Some types <iframe src=\"x\"></iframe>have no QTI form.</p>"
+items:
+  - id: "1"
+    position: 1
+    points_possible: 0
+    entry_type: BankEntry
+    entry: {}
+  - id: "2"
+    position: 2
+    points_possible: 0
+    entry_type: Stimulus
+    entry:
+      title: Passage
+      body: "<p>Read this.</p>"
+  - position: 3
+    points_possible: 1
+    entry_type: Item
+    entry:
+      title: Hot spot
+      interaction_type_slug: hot-spot
+      item_body: "<p>Click the cache.</p>"
+  - position: 4
+    points_possible: 1
+    entry_type: Item
+    entry:
+      title: Upload
+      interaction_type_slug: file-upload
+      item_body: "<p>Upload.</p>"
+      interaction_data:
+        files_count: 2
+        restrict_count: true
+      properties:
+        allowed_types: pdf
+        restrict_types: true
+      scoring_data:
+        value: ""
+  - position: 5
+    points_possible: 1
+    entry_type: Item
+    entry:
+      title: Pick
+      interaction_type_slug: choice
+      item_body: "<p>Pick one.</p>"
+      interaction_data:
+        choices:
+          - id: 11111111-aaaa-4bbb-8ccc-000000000001
+            position: 1
+            item_body: "<p>one</p>"
+          - id: 11111111-aaaa-4bbb-8ccc-000000000002
+            position: 2
+            item_body: "<p>two</p>"
+      scoring_algorithm: Equivalence
+      scoring_data:
+        value: 11111111-aaaa-4bbb-8ccc-000000000002

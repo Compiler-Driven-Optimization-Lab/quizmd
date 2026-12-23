@@ -1,0 +1,112 @@
+# quiztext and the Go reference
+
+quiztext is a port of the text quiz compiler and the QTI exporters of
+`canvas-sync` (Go): `internal/quiztext`, the file model of
+`internal/newquiz` and `internal/qti`. This page says how the two were
+compared, where they differ, and what was not ported.
+
+## How they were compared
+
+`scripts/compare-with-go.sh <canvas-sync binary>` compiles every quiz in
+`tests/fixtures/` with both programs and compares
+
+- the structured quiz (`canvas-sync quiz build` against `quiztext build`),
+  as data, since the two YAML writers quote differently;
+- every file of the QTI 1.2 package and of the QTI 2.1 package
+  (`quiz qti`), byte for byte, and the number of files;
+- the warnings each printed.
+
+| Fixture | What it covers |
+|---|---|
+| `gem5.quiz.md` | the sample of the reference's quiztext tests: front matter, a template, a file alias, LaTeX, every text2qti question type, blanks, a formula |
+| `every-type.quiz.md` | the sample of the reference's QTI tests, with its four added questions: every question type, feedback, per-question settings |
+| `arranged.quiz.md` | matching, categorization, ordering (the reference's `arranged`) |
+| `scored.quiz.md` | every question setting (the reference's `scored`) |
+| `comments.quiz.md` | all three comment forms |
+| `includes.quiz.md` | `Include:` of two question files, one with a settings block |
+| `markdown.quiz.md` | Markdown and HTML that stress the renderer and the XHTML reduction: tables, task lists, raw HTML, entities, an `<iframe>`, numbers in exponent form |
+| `unsupported.quiz.yml` | a structured quiz with an item bank entry, a stimulus, a hot spot question and a restricted upload |
+
+Result, with canvas-sync built from its working tree on 2026-12-22: **all
+22 comparisons the reference can run are identical** — the structured quiz
+of the seven text quizzes, and both packages of all eight but one. The one
+is `unsupported.quiz.yml` as QTI 2.1, which the reference refuses; see the
+first difference below.
+
+## Differences in behaviour
+
+1. **A question type QTI 2.1 cannot hold is a warning, not a failure.**
+   The reference fails the whole export (`item 3: hot-spot questions have
+   no QTI 2.1 form in canvas-sync yet`). quiztext leaves the question out,
+   writes the package, and reports a diagnostic with the code
+   `UnsupportedQuestionType`; `--strict` restores the failure. This was
+   asked for. (QTI 1.2 already behaved this way in the reference, and the
+   two agree there.) A malformed item, one whose data cannot be read at
+   all, is still an error in both.
+2. **Warnings are typed.** The reference's `Package.Warnings` are strings;
+   quiztext's `Package::diagnostics` carry a `Code` and a location beside
+   the same message. Printed, they are the same text.
+3. **YAML style.** `quiztext build` prints the same data as `canvas-sync
+   quiz build`, but the two YAML libraries quote and indent differently
+   (the reference quotes `"2026-12-10T23:59:00-07:00"`, quiztext does
+   not), so the files are not the same bytes. Each reads the other's.
+4. **YAML error text.** A YAML mistake in front matter, a settings block or
+   an item block is reported at the same place with the YAML library's own
+   wording, which differs: the reference says `field shuffled not found in
+   type quiztext.Settings`, quiztext ``unknown field `shuffled`, expected
+   one of `scoring`, ...``.
+5. **Three messages were reworded** because they named canvas-sync's
+   configuration or commands: an unknown `file:` alias, a path the link
+   resolver does not know, and a text region without an `Id:`.
+6. **Templates.** The reference runs front matter values through Go's
+   `text/template` with the course's variables and functions. quiztext
+   replaces `{{ .Vars.name }}` and nothing else; any other `{{ ... }}` in
+   front matter is an error rather than being passed through unnoticed.
+   (Neither templates question text.)
+7. **Markdown renderer.** The reference uses goldmark, quiztext comrak,
+   with a formatter that writes table alignment and task-list checkboxes
+   goldmark's way. The fixtures give identical HTML, but two CommonMark
+   implementations can disagree on unusual input that no fixture has, and
+   then the item HTML (and anything derived from it) would differ.
+8. **Formula solutions.** Random inputs come from a port of Go's PCG
+   generator and match exactly (tested against Go's values). The formula
+   is evaluated with Rust's `f64` functions where the reference uses Go's
+   `math`; `sin`, `cos`, `tan`, `exp`, `ln`, `log` and `pow` are not
+   guaranteed to round the last bit alike in the two, and a solution that
+   sits exactly on a rounding boundary could then differ in its last
+   digit. No fixture shows this: the formula fixtures use
+   arithmetic, `sqrt`, `round`, `min` and `^`, and their solutions match.
+9. **Styles.** canvas-sync's `render.styles` (inline styles added to
+   elements) has no counterpart; the reference's QTI tests set one, the
+   ported tests do not.
+
+## What was not ported
+
+- **Structured quiz to text** (`quiz convert`: `convert.go`, `markdown.go`,
+  HTML to Markdown) and its tests (`TestConvertRoundTrip`,
+  `TestConvertCanvasSettings`, `TestToMarkdown`, and the `Convert` half of
+  `TestOutcomesFrontMatter`).
+- **Everything that talks to Canvas**: push and pull of New Quizzes,
+  matching a text quiz's questions to the items in Canvas, the signed file
+  URL handling, uploading linked files, outcome alignment. Outcome keys
+  are parsed and kept in `File::outcomes`; links only a course can resolve
+  go through the `LinkResolver` trait, whose stock implementations resolve
+  `file:` aliases and `page:` slugs from command-line options and leave
+  paths as written.
+- **Repository housekeeping**: `mv` rewriting `Include:` lines
+  (`MoveIncludes`), `new question`, the sync "kind" registration
+  (`kind.go`), and `course.yml` (the CLI takes `--course-id`, `--file`,
+  `--var` and `--base-url` instead).
+- **`render.styles`** and the template functions, as above.
+
+## Tests
+
+Every other test of the reference is ported case for case:
+
+| Reference test | Here |
+|---|---|
+| `TestBuild`, `TestBuildIsDeterministic`, `TestParseErrors` (31 cases), `TestComments`, `TestBuildArranged`, `TestInclude`, `TestBuildSettings`, `TestIncludedQuestionLinks`, `TestOutcomesFrontMatter` (the build half) | `crates/quiztext/tests/quiztext.rs` |
+| `TestExport12EveryType`, `TestExport12StimulusAndWarnings`, `TestExportEveryType`, `TestExportVaryPoints`, `TestExportSkipsBankEntries` | `crates/quiztext/tests/qti.rs` |
+| `TestFormulaEvaluation`, `TestDefaultTitle`, `TestPlainNumber`, `TestConvertHTML`, `TestXSDPattern`, `TestSolutionRounding` | unit tests beside the code |
+
+`export21_unsupported_type_is_not_fatal` is new, for difference 1.

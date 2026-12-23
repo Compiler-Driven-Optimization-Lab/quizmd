@@ -1,0 +1,14 @@
+[package]
+name = "quiztext-cli"
+description = "Command-line tool that turns text quizzes into QTI packages"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "quiztext"
+path = "src/main.rs"
+
+[dependencies]
+quiztext = { path = "../quiztext" }
+clap = { version = "4", features = ["derive"] }

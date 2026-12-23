@@ -1,0 +1,10 @@
+# Read only by the Go reference (canvas-sync -C) when comparing outputs;
+# scripts/compare-with-go.sh passes the same values to quiztext as flags.
+canvas:
+  base_url: https://canvas.example.edu
+  course_id: "1"
+render:
+  files:
+    diagram: /courses/1/files/9/preview
+vars:
+  due: "2026-12-10T23:59:00-07:00"
