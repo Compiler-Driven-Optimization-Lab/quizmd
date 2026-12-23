@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch or pull request replaces the run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # --locked: the build uses Cargo.lock as committed.
+      - run: cargo test --workspace --locked
+
+  lint:
+    name: Clippy and docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo doc --no-deps --locked -p quizmd
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  examples:
+    name: Examples and the command
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+      - name: Check the examples and their layout
+        run: |
+          quizmd=target/debug/quizmd
+          $quizmd check examples/*/*.quiz.md examples/*/bank/*.question.md
+          $quizmd fmt --check examples/*/*.quiz.md examples/*/bank/*.question.md
+      - name: Export an example to every format
+        run: |
+          quizmd=target/debug/quizmd
+          mkdir -p out
+          for format in qti-1.2 qti-2.1; do
+            $quizmd export examples/caches/caches.quiz.md --to $format -o out/caches-$format.zip
+            unzip -tq out/caches-$format.zip
+          done
+          for format in canvas-yaml json html typst latex; do
+            $quizmd export examples/caches/caches.quiz.md --to $format --solutions -o out/caches.$format
+          done
+      - name: The schema in the repository is the one the command prints
+        run: target/debug/quizmd schema | diff -u docs/spec/quiz.schema.json -
+
+  papers:
+    name: Compile the Typst and LaTeX exports
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: nix develop -c scripts/compile-papers.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: papers
+          path: |
+            target/papers/*.pdf
+            target/papers/*.log
+            target/papers/*.err
+          if-no-files-found: ignore
+          retention-days: 14

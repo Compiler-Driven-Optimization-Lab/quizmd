@@ -1,0 +1,119 @@
+name: Release
+
+# Pushing a tag named quizmd-X.Y (or quizmd-X.Y.Z) builds the command for
+# each platform and publishes a GitHub release with the archives, their
+# checksums and the JSON Schema. A tag with a hyphen after the version
+# (quizmd-2.1-rc1) is published as a pre-release.
+on:
+  push:
+    tags: ["quizmd-[0-9]*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Verify the tag
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: The tag is the version in Cargo.toml
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#quizmd-}
+          cargo_version=$(cargo metadata --no-deps --format-version 1 --locked |
+            python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "quizmd"))')
+          # quizmd-2.0 is 2.0.0; quizmd-2.1-rc1 is 2.1.0-rc1.
+          base=${version%%-*}; pre=${version#"$base"}
+          case $base in *.*.*) ;; *) base=$base.0 ;; esac
+          if [ "$base$pre" != "$cargo_version" ]; then
+            echo "::error::tag $TAG means version $base$pre, but Cargo.toml says $cargo_version"
+            exit 1
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          if [ -n "$pre" ]; then echo "prerelease=true" >>"$GITHUB_OUTPUT"; else echo "prerelease=false" >>"$GITHUB_OUTPUT"; fi
+      - run: cargo test --workspace --locked
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Install the musl linker
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build --release --locked -p quizmd-cli --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        env:
+          NAME: quizmd-${{ needs.verify.outputs.version }}-${{ matrix.target }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir "$NAME"
+          cp README.md docs/spec/quizmd-2.0.md "$NAME/"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "target/$TARGET/release/quizmd.exe" "$NAME/"
+            7z a "$NAME.zip" "$NAME" >/dev/null
+          else
+            cp "target/$TARGET/release/quizmd" "$NAME/"
+            tar czf "$NAME.tar.gz" "$NAME"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quizmd-${{ matrix.target }}
+          path: |
+            quizmd-*.tar.gz
+            quizmd-*.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # to create the release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Add the schema and the checksums
+        run: |
+          cp docs/spec/quiz.schema.json dist/quiz.schema.json
+          cd dist && sha256sum -- * >SHA256SUMS
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          flags=(--title "quizmd ${TAG#quizmd-}" --generate-notes --verify-tag)
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" dist/* "${flags[@]}"

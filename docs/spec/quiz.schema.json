@@ -1,0 +1,746 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Document",
+  "description": "A quiz.",
+  "type": "object",
+  "required": [
+    "description",
+    "items",
+    "points",
+    "pools",
+    "quizmd",
+    "seed",
+    "title"
+  ],
+  "properties": {
+    "allow_backtracking": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "canvas": {
+      "description": "What the front matter's `canvas` table holds."
+    },
+    "description": {
+      "description": "The instructions, Markdown.",
+      "type": "string"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Item"
+      }
+    },
+    "one_question_at_a_time": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "points": {
+      "description": "What a student can score.",
+      "type": "number",
+      "format": "double"
+    },
+    "pools": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Pool"
+      }
+    },
+    "quizmd": {
+      "description": "The version of the format: 2.",
+      "type": "integer",
+      "format": "uint8",
+      "minimum": 0.0
+    },
+    "seed": {
+      "type": "string"
+    },
+    "show_correct_answers": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "shuffle_answers": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "title": {
+      "type": "string"
+    }
+  },
+  "definitions": {
+    "Blank": {
+      "description": "A blank. `mode` is exact (any of `answers`, without regard to case), contains, close (within `distance` edits), regex or select.",
+      "type": "object",
+      "required": [
+        "answers",
+        "mode",
+        "options"
+      ],
+      "properties": {
+        "answers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "distance": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Choice"
+          }
+        }
+      }
+    },
+    "Category": {
+      "type": "object",
+      "required": [
+        "items",
+        "name"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "Choice": {
+      "type": "object",
+      "required": [
+        "correct",
+        "feedback",
+        "text"
+      ],
+      "properties": {
+        "correct": {
+          "type": "boolean"
+        },
+        "feedback": {
+          "type": "string"
+        },
+        "points": {
+          "description": "The points the choice is worth, when the question varies them.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "Item": {
+      "description": "A question or a text region.",
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "choices",
+            "type"
+          ],
+          "properties": {
+            "choices": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Choice"
+              }
+            },
+            "shuffle": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "multiple-choice"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "answer",
+            "type"
+          ],
+          "properties": {
+            "answer": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "true-false"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "choices",
+            "scoring",
+            "type"
+          ],
+          "properties": {
+            "choices": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Choice"
+              }
+            },
+            "scoring": {
+              "description": "partial or all-or-nothing.",
+              "type": "string"
+            },
+            "shuffle": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "multiple-answers"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "answers",
+            "type"
+          ],
+          "properties": {
+            "answers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "short-answer"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "answers",
+            "type"
+          ],
+          "properties": {
+            "answers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Numeric"
+              }
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "numerical"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "blanks",
+            "type"
+          ],
+          "properties": {
+            "blanks": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Blank"
+              }
+            },
+            "shuffle": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "fill-in-blanks"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "grader_notes",
+            "spell_check",
+            "type",
+            "word_count"
+          ],
+          "properties": {
+            "grader_notes": {
+              "type": "string"
+            },
+            "max_words": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            },
+            "min_words": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            },
+            "rich_text": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "spell_check": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "essay"
+              ]
+            },
+            "word_count": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "grader_notes",
+            "type",
+            "types"
+          ],
+          "properties": {
+            "grader_notes": {
+              "type": "string"
+            },
+            "max_files": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "file-upload"
+              ]
+            },
+            "types": {
+              "description": "The extensions accepted; empty for any.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "formula",
+            "scientific",
+            "tolerance",
+            "tolerance_type",
+            "type",
+            "variables",
+            "variants"
+          ],
+          "properties": {
+            "formula": {
+              "type": "string"
+            },
+            "scientific": {
+              "type": "boolean"
+            },
+            "tolerance": {
+              "type": "string"
+            },
+            "tolerance_type": {
+              "description": "absolute or percent.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "formula"
+              ]
+            },
+            "variables": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Variable"
+              }
+            },
+            "variants": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0.0
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "distractors",
+            "pairs",
+            "scoring",
+            "type"
+          ],
+          "properties": {
+            "distractors": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "pairs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Pair"
+              }
+            },
+            "scoring": {
+              "type": "string"
+            },
+            "shuffle": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "matching"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "categories",
+            "distractors",
+            "type"
+          ],
+          "properties": {
+            "categories": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Category"
+              }
+            },
+            "distractors": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "shuffle": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "categorization"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "bottom_label",
+            "items",
+            "top_label",
+            "type"
+          ],
+          "properties": {
+            "bottom_label": {
+              "type": "string"
+            },
+            "items": {
+              "description": "In the correct order; Markdown.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "top_label": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "ordering"
+              ]
+            }
+          }
+        },
+        {
+          "description": "A passage shown between questions.",
+          "type": "object",
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "text"
+              ]
+            }
+          }
+        },
+        {
+          "description": "A Canvas New Quizzes item, as its API describes it.",
+          "type": "object",
+          "required": [
+            "item",
+            "type"
+          ],
+          "properties": {
+            "item": true,
+            "type": {
+              "type": "string",
+              "enum": [
+                "canvas-item"
+              ]
+            }
+          }
+        }
+      ],
+      "required": [
+        "canvas_id",
+        "feedback",
+        "file",
+        "if_correct",
+        "if_incorrect",
+        "key",
+        "line",
+        "solution",
+        "tags",
+        "text",
+        "title"
+      ],
+      "properties": {
+        "canvas_id": {
+          "type": "string"
+        },
+        "feedback": {
+          "description": "Feedback shown whatever the answer.",
+          "type": "string"
+        },
+        "file": {
+          "description": "The question file the item came from, and its line there.",
+          "type": "string"
+        },
+        "if_correct": {
+          "type": "string"
+        },
+        "if_incorrect": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "points": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "pool": {
+          "description": "The index of the item's pool in `pools`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "solution": {
+          "description": "A worked solution, never shown to students.",
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "text": {
+          "description": "The text, Markdown. In a fill-in-blanks question it holds the blanks as `[[...]]`, in the order of `blanks`.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      }
+    },
+    "Numeric": {
+      "description": "A numerical answer. `type` is exact, margin, range or precision.",
+      "type": "object",
+      "required": [
+        "digits",
+        "digits_type",
+        "margin",
+        "margin_type",
+        "max",
+        "min",
+        "type",
+        "value"
+      ],
+      "properties": {
+        "digits": {
+          "type": "string"
+        },
+        "digits_type": {
+          "description": "significant or decimal.",
+          "type": "string"
+        },
+        "margin": {
+          "type": "string"
+        },
+        "margin_type": {
+          "description": "absolute or percent.",
+          "type": "string"
+        },
+        "max": {
+          "type": "string"
+        },
+        "min": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    },
+    "Pair": {
+      "type": "object",
+      "required": [
+        "answer",
+        "prompt"
+      ],
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        }
+      }
+    },
+    "Pool": {
+      "description": "A pool: each student gets `pick` of the items that name it.",
+      "type": "object",
+      "required": [
+        "pick",
+        "points_each",
+        "title"
+      ],
+      "properties": {
+        "pick": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "points_each": {
+          "type": "number",
+          "format": "double"
+        },
+        "title": {
+          "type": "string"
+        }
+      }
+    },
+    "Variable": {
+      "type": "object",
+      "required": [
+        "decimals",
+        "max",
+        "min",
+        "name"
+      ],
+      "properties": {
+        "decimals": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "max": {
+          "type": "number",
+          "format": "double"
+        },
+        "min": {
+          "type": "number",
+          "format": "double"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

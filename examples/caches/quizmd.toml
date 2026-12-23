@@ -1,0 +1,6 @@
+[vars]
+term = "Winter 2027"
+due = "2027-02-12T23:59:00-07:00"
+
+[canvas]
+course_id = "1234"

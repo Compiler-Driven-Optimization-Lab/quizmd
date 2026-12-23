@@ -36,6 +36,8 @@ between quizzes, and variables.
 - **[docs/spec/quizmd-2.0.md](docs/spec/quizmd-2.0.md)** is the format, in
   full. The files of [tests/conformance/](tests/conformance/) are its
   examples: `valid/types.quiz.md` has one question of every type.
+- [examples/caches/](examples/caches/) is a small course: a quiz, a
+  question file it draws a pool from, and a `quizmd.toml`.
 - [docs/syntax-1.md](docs/syntax-1.md) is the syntax before 2.0, which
   `--syntax 1` still reads; `quizmd migrate` rewrites it.
 - [docs/design/](docs/design/) is why 2.0 is as it is.
@@ -172,6 +174,29 @@ conformance` rewrites those after a deliberate change. `tests/fixtures/`
 holds the 1.x quizzes: they are compared with the Go reference
 ([docs/differences.md](docs/differences.md)), and each is also migrated to
 2.0 and must then compile to the same quiz.
+
+## Continuous integration and releases
+
+`.github/workflows/ci.yml` runs on every push to `main` and `develop` and
+on every pull request: the tests on Linux and macOS, Clippy and the
+library's documentation with warnings as errors, a check and an export to
+every format of [examples/](examples/), a comparison of
+`docs/spec/quiz.schema.json` with what `quizmd schema` prints, and the
+compilation of every Typst and LaTeX export (the PDFs are kept as an
+artifact of the run).
+
+`.github/workflows/release.yml` runs when a tag named `quizmd-X.Y` is
+pushed. It refuses a tag that is not the version in `Cargo.toml`
+(`quizmd-2.0` is `2.0.0`), runs the tests, builds the command for Linux
+(x86-64 and ARM, static), macOS (both) and Windows, and publishes a GitHub
+release with the archives, `SHA256SUMS` and the schema. To release:
+
+```sh
+# set version in Cargo.toml, commit, then
+git tag quizmd-2.0 && git push origin quizmd-2.0
+```
+
+Dependabot proposes updates of the crates and of the actions weekly.
 
 ## Not yet
 

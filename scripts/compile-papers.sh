@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compiles what `quizmd export --to typst` and `--to latex` write, with and
 # without --solutions, for every example quiz: the valid conformance
-# examples, and the 1.x fixtures after `quizmd migrate`.
+# examples, those of examples/, and the 1.x fixtures after `quizmd migrate`.
 #
 #   nix develop -c scripts/compile-papers.sh [out-dir]
 #
@@ -54,6 +54,7 @@ compile() { # quiz, name
     done
 }
 for quiz in "$root"/tests/conformance/valid/*.quiz.md; do compile "$quiz" "$(basename "$quiz" .quiz.md)"; done
+for quiz in "$root"/examples/*/*.quiz.md; do compile "$quiz" "example-$(basename "$quiz" .quiz.md)"; done
 for quiz in "$out"/migrated/*.quiz.md; do compile "$quiz" "migrated-$(basename "$quiz" .quiz.md)"; done
 rm -f "$out"/*.aux "$out"/*.out
 exit $status
