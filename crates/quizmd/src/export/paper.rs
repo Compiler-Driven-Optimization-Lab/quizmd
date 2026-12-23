@@ -25,6 +25,18 @@ struct Writer {
     math: Cell<bool>,
 }
 
+fn web(url: &str) -> bool {
+    !has_scheme(url) || url.starts_with("http:") || url.starts_with("https:") || url.starts_with("mailto:")
+}
+
+/// The words of an image's alternative text, without markup.
+fn alt_text<'a>(node: &'a AstNode<'a>) -> String {
+    node.descendants().filter_map(|n| match &n.data.borrow().value {
+        NodeValue::Text(t) => Some(t.to_string()),
+        _ => None,
+    }).collect()
+}
+
 fn typst_string(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
@@ -112,7 +124,7 @@ impl Writer {
                     let env = if ordered { "enumerate" } else { "itemize" };
                     out.push_str(&format!("\\begin{{{env}}}\n"));
                     for item in node.children() {
-                        out.push_str(&format!("\\item {}\n", self.inner(item)));
+                        out.push_str(&format!("\\item{{}} {}\n", self.inner(item)));
                     }
                     out.push_str(&format!("\\end{{{env}}}\n\n"));
                 }
@@ -167,16 +179,20 @@ impl Writer {
             }
             NodeValue::Link(link) => {
                 let text = self.inner(node);
-                out.push_str(&if typst {
-                    format!("#link({})[{text}]", typst_string(&link.url))
+                // Paper has no course to follow a file: or page: link into.
+                if !web(&link.url) {
+                    out.push_str(&text);
+                } else if typst {
+                    out.push_str(&format!("#link({})[{text}]", typst_string(&link.url)));
                 } else {
-                    format!("\\href{{{}}}{{{text}}}", link.url.replace('%', "\\%").replace('#', "\\#"))
-                });
+                    out.push_str(&format!("\\href{{{}}}{{{text}}}", link.url.replace('%', "\\%").replace('#', "\\#")));
+                }
             }
             NodeValue::Image(link) => {
                 let alt = self.inner(node);
-                // A paper exam holds only the images that are files.
+                // A paper exam holds only the images that are files beside it.
                 out.push_str(&match (typst, has_scheme(&link.url)) {
+                    (_, true) if !web(&link.url) => self.escape(&format!("[image: {}]", alt_text(node))),
                     (true, true) => format!("#link({})[{alt}]", typst_string(&link.url)),
                     (true, false) => format!("#image({}, width: 80%)", typst_string(&link.url)),
                     (false, true) => format!("\\url{{{}}}", link.url),
@@ -287,7 +303,7 @@ pub fn paper(quiz: &Quiz, t: Paper, solutions: bool) -> Result<Output> {
                                         (true, false) => "$\\square$",
                                         (true, true) => "$\\blacksquare$",
                                         (false, false) => "$\\bigcirc$",
-                                        (false, true) => "$\\CIRCLE$",
+                                        (false, true) => "\\raisebox{-0.25ex}{\\LARGE$\\bullet$}",
                                     };
                                     b.push_str(&format!("\\item[{mark}] ({letter}) {text}\n"));
                                 }
@@ -314,7 +330,7 @@ pub fn paper(quiz: &Quiz, t: Paper, solutions: bool) -> Result<Output> {
                                 let env = if *numbered { "enumerate" } else { "itemize" };
                                 b.push_str(&format!("\\begin{{{env}}}\n"));
                                 for item in items {
-                                    b.push_str(&format!("\\item {}\n", w.md(item)));
+                                    b.push_str(&format!("\\item{{}} {}\n", w.md(item)));
                                 }
                                 b.push_str(&format!("\\end{{{env}}}\n\n"));
                             }
@@ -334,11 +350,11 @@ pub fn paper(quiz: &Quiz, t: Paper, solutions: bool) -> Result<Output> {
         }
     }
     let text = if typst {
-        let mitex = if w.math.get() { "// Math is written in LaTeX, which the mitex package reads.\n#import \"@preview/mitex:0.2.5\": mi\n" } else { "" };
+        let mitex = if w.math.get() { "// Math is written in LaTeX, which the mitex package reads.\n#import \"@preview/mitex:0.2.7\": mi\n" } else { "" };
         format!("#set page(paper: \"a4\", margin: 2cm, numbering: \"1\")\n#set text(size: 11pt)\n{mitex}\n{b}")
     } else {
         format!(
-            "\\documentclass[11pt]{{article}}\n\\usepackage[margin=2cm]{{geometry}}\n\\usepackage[T1]{{fontenc}}\n\\usepackage[utf8]{{inputenc}}\n\\usepackage{{amsmath,amssymb,wasysym,graphicx}}\n\\usepackage[normalem]{{ulem}}\n\\usepackage[hidelinks]{{hyperref}}\n\\setlength{{\\parindent}}{{0pt}}\n\\setlength{{\\parskip}}{{0.6em}}\n\\begin{{document}}\n\n{b}\\end{{document}}\n"
+            "\\documentclass[11pt]{{article}}\n\\usepackage[margin=2cm]{{geometry}}\n\\usepackage[T1]{{fontenc}}\n\\usepackage[utf8]{{inputenc}}\n\\usepackage{{amsmath,amssymb,graphicx}}\n\\usepackage[normalem]{{ulem}}\n\\usepackage[hidelinks]{{hyperref}}\n\\setlength{{\\parindent}}{{0pt}}\n\\setlength{{\\parskip}}{{0.6em}}\n\\begin{{document}}\n\n{b}\\end{{document}}\n"
         )
     };
     Ok(Output { text, omitted: sheet.omitted })

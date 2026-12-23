@@ -84,7 +84,7 @@ fn solutions_show_answers_only_when_asked() {
     }
     assert!(plain.contains("<span class=\"blank\"></span>"));
     let latex = export::paper(&quiz, Paper::Latex, false).unwrap().text;
-    assert!(!latex.contains("\\CIRCLE") && !latex.contains("blacksquare") && !latex.contains("Look for the dirty bit"));
+    assert!(!latex.contains("\\bullet") && !latex.contains("blacksquare") && !latex.contains("Look for the dirty bit"));
     let typst = export::paper(&quiz, Paper::Typst, false).unwrap().text;
     assert!(!typst.contains("fill: black") && !typst.contains("Look for the dirty bit"));
 }

@@ -156,7 +156,14 @@ table).
 ```sh
 cargo test
 scripts/compare-with-go.sh /path/to/canvas-sync    # the 1.x syntax, byte for byte against the Go reference
+nix develop -c scripts/compile-papers.sh            # compile every Typst and LaTeX export
 ```
+
+The flake provides Typst (with the `mitex` package, which reads a quiz's
+LaTeX math) and a LaTeX with what the exports use; `compile-papers.sh`
+exports every example to both, with and without `--solutions`, compiles
+them and leaves the PDFs in `target/papers/`. The LaTeX needs only
+`amsmath`, `amssymb`, `graphicx`, `ulem`, `hyperref` and `geometry`.
 
 `tests/conformance/valid/` and `invalid/` hold the examples of the
 specification, each beside a `.expect` file with what it must parse to or
@@ -172,7 +179,7 @@ holds the 1.x quizzes: they are compared with the Go reference
   selects among its questions. Whether Canvas New Quizzes imports that, or
   any QTI 1.2 form of it, has not been tested, so `qti-1.2` leaves pools
   out and says so.
-- **The paper formats have not been compiled.** The Typst and LaTeX that
-  `export` writes are checked for balance by the tests and were read, but
-  not run through `typst` or `pdflatex`.
+- **Images and links on paper.** A paper exam includes an image that is
+  a file beside the quiz. A `file:` or `page:` link, which only a course
+  can follow, is shown as its text, and such an image as `[image: alt]`.
 - The JSON model and its schema may change before they are called stable.
