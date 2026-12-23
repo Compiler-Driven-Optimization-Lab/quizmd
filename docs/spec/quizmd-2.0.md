@@ -549,6 +549,15 @@ the sum).
 `html`, `typst` and `latex` take `--solutions`, which adds the answers,
 feedback and solutions.
 
+These three show the quiz as a student would read it on paper. Blanks are
+ruled lines; a formula question shows its first generated variant; the
+items of an ordering question and the answers of a matching question are
+listed in alphabetical order, so that the order written gives nothing
+away; the members of a pool are all shown, between two rules and under a
+sentence that says how many each student gets. Math stays LaTeX: the HTML
+page loads MathJax for it and the Typst source imports the `mitex` package
+when a quiz has any. Images are referred to by their path, as written.
+
 **What a target cannot hold.** Each exporter writes only constructs it is
 known to hold. Anything else is left out and reported as a warning with
 the item, the construct and the target; the rest is written. `--strict`

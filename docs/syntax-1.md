@@ -1,8 +1,13 @@
-# The text quiz format
+# The 1.x text quiz format
+
+> This is the syntax quizmd read before 2.0: the format of canvas-sync,
+> which quizmd still reads with `--syntax 1` and still compiles to the same
+> bytes as the Go reference. New quizzes are written in
+> [quizmd 2.0](spec/quizmd-2.0.md); `quizmd migrate` rewrites a 1.x file.
 
 A quiz is a file named `name.quiz.md`, in the plain-text format of
 [text2qti](https://github.com/gpoore/text2qti) with the extensions below.
-Questions are content; quiztext generates the item structure, the
+Questions are content; quizmd generates the item structure, the
 identifiers and the HTML.
 
 ```text
@@ -222,7 +227,7 @@ syntax is understood.
 
 ## QTI
 
-`quiztext qti` writes QTI 1.2 by default, in the form Canvas itself exports
+`quizmd export --to qti-1.2` writes QTI 1.2, in the form Canvas itself exports
 New Quizzes in. Canvas imports it back as a New Quiz (a QTI content
 migration with "import as New Quizzes"):
 
