@@ -1,0 +1,10 @@
+5 error formula-undeclared
+5 error formula-unused
+10 error formula-undeclared
+12 error var-syntax
+13 error var-syntax
+14 error var-syntax
+15 error number
+16 error tolerance-syntax
+17 error display
+20 error formula-syntax

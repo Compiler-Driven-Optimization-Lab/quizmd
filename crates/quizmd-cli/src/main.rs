@@ -1,4 +1,4 @@
-//! `quizmd`: text quizzes to QTI packages.
+//! `quizmd`: quizzes written as text, checked, formatted and exported.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -6,176 +6,470 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use quizmd::model::File;
+use quizmd::project::Project;
 use quizmd::qti::{self, Version};
-use quizmd::{MarkdownRenderer, StaticLinks};
+use quizmd::v2::{self, Loaded, Options};
+use quizmd::{export, Diagnostic, MarkdownRenderer, Quiz, Severity, StaticLinks};
 
 #[derive(Parser)]
 #[command(
     name = "quizmd",
     version,
-    about = "Turn text quizzes (name.quiz.md) into QTI packages",
-    long_about = "Work with text quizzes: quizzes written as name.quiz.md in the plain-text format of \
-text2qti (https://github.com/gpoore/text2qti), with extensions for fill in multiple blanks, formula, \
-matching, categorization and ordering questions and more. Include: lines bring in the questions of \
-question files (name.question.md), by their path from the root directory (-C)."
+    about = "Quizzes written as text: check, format and export them",
+    long_about = "Work with quizzes written as text (name.quiz.md) in the quizmd 2.0 format, and with the \
+question files (name.question.md) they include.\n\n\
+The root directory, which a path that starts with / is relative to, is the nearest directory from the \
+quiz upward that holds a quizmd.toml, or else the quiz's own directory; -C names it outright.\n\n\
+Exit status: 0 when all is well, 1 when a quiz has errors, 2 when quizmd could not run as asked."
 )]
 struct Cli {
     #[command(subcommand)]
     command: Command,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Target {
+    /// QTI 1.2 as Canvas reads it (a zip)
+    #[value(name = "qti-1.2")]
+    Qti12,
+    /// IMS QTI 2.1 (a zip)
+    #[value(name = "qti-2.1")]
+    Qti21,
+    /// The quiz as the Canvas New Quizzes API describes it
+    CanvasYaml,
+    /// The quiz as parsed (the neutral model; unstable in 2.0)
+    Json,
+    /// A page for preview and print
+    Html,
+    /// A paper exam, as Typst source
+    Typst,
+    /// A paper exam, as LaTeX source
+    Latex,
+}
+
+impl Target {
+    fn name(self) -> &'static str {
+        match self {
+            Target::Qti12 => "qti-1.2",
+            Target::Qti21 => "qti-2.1",
+            Target::CanvasYaml => "canvas-yaml",
+            Target::Json => "json",
+            Target::Html => "html",
+            Target::Typst => "typst",
+            Target::Latex => "latex",
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
-    /// Write a quiz as a QTI package (a zip), for Canvas or other systems
-    #[command(long_about = "Write a quiz, a text quiz (.md) or a structured one (.yml), as a QTI content package.\n\n\
-By default the package is QTI 1.2 as Canvas writes it when exporting a New Quiz, which Canvas imports \
-back as a New Quiz. --qti-version 2.1 writes IMS QTI 2.1 instead, for other assessment systems.\n\n\
-What a version cannot express is not an error: the package is still written, and each thing left out \
-or approximated is printed as a warning. A question whose type the version has no form for (a hot \
-spot question, say) is left out with such a warning; --strict makes that a failure instead.")]
-    Qti {
-        /// The quiz: name.quiz.md, or a structured name.quiz.yml
-        quiz: PathBuf,
-        /// The zip file to write
-        #[arg(short, long, value_name = "FILE")]
-        output: PathBuf,
-        /// QTI version: 1.2 (Canvas) or 2.1
-        #[arg(long = "qti-version", value_name = "VERSION", default_value = "1.2")]
-        qti_version: String,
-        /// Make relative links and images absolute under this address, such as https://canvas.example.edu
-        #[arg(long, value_name = "URL", default_value = "")]
-        base_url: String,
-        /// Fail, writing nothing, if any question has to be left out of the package
-        #[arg(long)]
-        strict: bool,
-        #[command(flatten)]
-        render: RenderArgs,
-    },
-    /// Print the structured quiz (YAML) a text quiz compiles to
-    Build {
+    /// Write a quiz in another format
+    #[command(long_about = "Write a quiz in another format.\n\n\
+What a format cannot hold is not an error: the rest is written, and each thing left out or approximated \
+is printed as a warning that names the item, the construct and the format. --strict makes any omission a \
+failure, with nothing written.\n\n\
+A structured quiz (name.quiz.yml, what --to canvas-yaml writes) can be given in place of a text quiz for \
+the QTI formats.")]
+    Export {
         /// The quiz: name.quiz.md
         quiz: PathBuf,
-        /// Write to FILE instead of standard output
+        /// The format to write
+        #[arg(long, value_name = "FORMAT")]
+        to: Target,
+        /// The file to write; required for the QTI formats, otherwise standard output
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
+        /// Fail, writing nothing, if anything has to be left out
+        #[arg(long)]
+        strict: bool,
+        /// With html, typst and latex: show the answers, feedback and solutions
+        #[arg(long)]
+        solutions: bool,
+        /// With the QTI formats: make relative links absolute under this address
+        #[arg(long, value_name = "URL")]
+        base_url: Option<String>,
         #[command(flatten)]
-        render: RenderArgs,
+        common: Common,
     },
-    /// Check that text quizzes and question files compile
+    /// Check that quizzes and question files are valid
     Check {
         /// Quizzes (name.quiz.md) and question files (name.question.md)
         #[arg(value_name = "FILE", required = true)]
         paths: Vec<PathBuf>,
         #[command(flatten)]
-        render: RenderArgs,
+        common: Common,
     },
+    /// Rewrite files in the canonical layout
+    #[command(long_about = "Rewrite files in the canonical layout: questions numbered and choices lettered in order, \
+keywords in their canonical spelling, aliases in their canonical form. Text, comments and front matter are \
+left as written.\n\nWithout --write or --check, the formatted file is printed.")]
+    Fmt {
+        #[arg(value_name = "FILE", required = true)]
+        paths: Vec<PathBuf>,
+        /// Replace each file with its formatted form
+        #[arg(short, long, conflicts_with = "check")]
+        write: bool,
+        /// Change nothing; fail if a file is not formatted
+        #[arg(long)]
+        check: bool,
+    },
+    /// Rewrite 1.x files in the 2.0 syntax
+    #[command(long_about = "Rewrite 1.x files (text2qti syntax with extensions) in the 2.0 syntax. Comments, blank \
+lines and the layout of text are kept; YAML comments in front matter are not.\n\n\
+Without --write, the migrated file is printed.")]
+    Migrate {
+        #[arg(value_name = "FILE", required = true)]
+        paths: Vec<PathBuf>,
+        /// Replace each file with its migrated form
+        #[arg(short, long)]
+        write: bool,
+    },
+    /// Print the JSON Schema of what `export --to json` writes
+    Schema,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum MessageFormat {
+    Human,
+    Json,
 }
 
 #[derive(Args)]
-struct RenderArgs {
-    /// The root directory that Include: paths are relative to
-    #[arg(short = 'C', long = "root", value_name = "DIR", default_value = ".")]
-    root: PathBuf,
-    /// The Canvas course ID, for page:slug links
-    #[arg(long, value_name = "ID", default_value = "")]
-    course_id: String,
-    /// A file alias for file:NAME links and images; may be repeated
-    #[arg(long = "file", value_name = "NAME=URL")]
-    files: Vec<String>,
-    /// A value for {{ .Vars.NAME }} in front matter; may be repeated
+struct Common {
+    /// The root directory (default: the nearest directory with a quizmd.toml, or the file's own)
+    #[arg(short = 'C', long = "root", value_name = "DIR")]
+    root: Option<PathBuf>,
+    /// A value for {{ NAME }} in front matter; may be repeated
     #[arg(long = "var", value_name = "NAME=VALUE")]
     vars: Vec<String>,
+    /// The Canvas course ID, for page:slug links
+    #[arg(long, value_name = "ID")]
+    course_id: Option<String>,
+    /// The address of a file:NAME link or image; may be repeated
+    #[arg(long = "file", value_name = "NAME=URL")]
+    files: Vec<String>,
+    /// The syntax of the files: 2, or 1 for files not yet migrated
+    #[arg(long, value_name = "VERSION", default_value = "2", value_parser = ["1", "2"])]
+    syntax: String,
+    /// How diagnostics are printed: for people, or as one JSON object a line
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    message_format: MessageFormat,
 }
 
-impl RenderArgs {
-    fn renderer(&self) -> Result<MarkdownRenderer, String> {
-        let pairs = |flag: &str, list: &[String]| -> Result<BTreeMap<String, String>, String> {
-            list.iter()
-                .map(|s| s.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())).ok_or_else(|| format!("--{flag} takes NAME=VALUE, not {s:?}")))
-                .collect()
-        };
-        let links = StaticLinks { course_id: self.course_id.clone(), files: pairs("file", &self.files)? };
-        Ok(MarkdownRenderer::new(&self.root).with_links(links).with_vars(pairs("var", &self.vars)?))
+/// A failure of quizmd itself, as opposed to an error in a quiz.
+struct Fatal(String);
+
+impl<E: std::fmt::Display> From<E> for Fatal {
+    fn from(e: E) -> Fatal {
+        Fatal(e.to_string())
     }
 }
 
-fn read(path: &Path) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+type Run<T> = Result<T, Fatal>;
+
+fn pairs(flag: &str, list: &[String]) -> Run<BTreeMap<String, String>> {
+    list.iter()
+        .map(|s| s.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())).ok_or_else(|| Fatal(format!("--{flag} takes NAME=VALUE, not {s:?}"))))
+        .collect()
 }
 
-fn is_markdown(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e == "md")
+fn read(path: &Path) -> Run<String> {
+    fs::read_to_string(path).map_err(|e| Fatal(format!("{}: {e}", path.display())))
 }
 
-fn load(path: &Path, r: &MarkdownRenderer) -> Result<File, String> {
-    let src = read(path)?;
-    let quiz = if is_markdown(path) { quizmd::compile(&src, r) } else { File::from_yaml(&src) };
-    quiz.map_err(|e| format!("{}: {e}", path.display()))
+fn write(output: Option<&Path>, data: &[u8]) -> Run<()> {
+    match output {
+        Some(path) => fs::write(path, data).map_err(|e| Fatal(format!("{}: {e}", path.display()))),
+        None => Ok(std::io::stdout().write_all(data)?),
+    }
 }
 
-fn run(cli: Cli) -> Result<(), String> {
-    match cli.command {
-        Command::Qti { quiz, output, qti_version, base_url, strict, render } => {
-            let version: Version = qti_version.parse().map_err(|_| format!("--qti-version is 1.2 or 2.1, not {qti_version:?}"))?;
-            let f = load(&quiz, &render.renderer()?)?;
-            let package = qti::export(&f, version, &qti::Options { base_url }).map_err(|e| format!("{}: {e}", quiz.display()))?;
-            for d in &package.diagnostics {
-                eprintln!("warning: {}: {d}", quiz.display());
+/// Where a file sits: its root directory, its path from there, and what
+/// the project file and the command line say about rendering it.
+struct Place {
+    renderer: MarkdownRenderer,
+    /// The file's path from the root, with `/` between its parts.
+    path: String,
+    options: Options,
+    base_url: String,
+}
+
+impl Common {
+    fn place(&self, file: &Path) -> Run<Place> {
+        let full = fs::canonicalize(file).map_err(|e| Fatal(format!("{}: {e}", file.display())))?;
+        let dir = full.parent().unwrap_or(Path::new("/")).to_path_buf();
+        let legacy = self.syntax == "1";
+        let (root, project) = match &self.root {
+            Some(root) => {
+                let root = fs::canonicalize(root).map_err(|e| Fatal(format!("{}: {e}", root.display())))?;
+                let project = Project::find(&root)?.filter(|(at, _)| *at == root).map(|(_, p)| p).unwrap_or_default();
+                (root, project)
             }
+            None if legacy => (std::env::current_dir()?, Project::default()),
+            None => Project::find(&dir)?.unwrap_or((dir, Project::default())),
+        };
+        let path = match full.strip_prefix(&root) {
+            Ok(rel) => rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"),
+            // 1.x reads a quiz from anywhere; only its includes are under the root.
+            Err(_) if legacy => full.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            Err(_) => return Err(Fatal(format!("{} is not under the root directory {}", file.display(), root.display()))),
+        };
+        let cli_vars = pairs("var", &self.vars)?;
+        let mut files = project.canvas.files.clone();
+        files.extend(pairs("file", &self.files)?);
+        let links = StaticLinks { course_id: self.course_id.clone().unwrap_or_else(|| project.course_id()), files };
+        let mut renderer = MarkdownRenderer::new(&root).with_links(links).with_vars(cli_vars.clone());
+        renderer.file_relative = !legacy;
+        if !legacy {
+            renderer.dir = match path.rsplit_once('/') {
+                Some((dir, _)) => dir.to_string(),
+                None => ".".to_string(),
+            };
+        }
+        let question_file = quizmd::is_question_file(&path);
+        let options = Options { question_file, project_vars: project.vars(), cli_vars, ..Default::default() };
+        Ok(Place { renderer, path, options, base_url: project.canvas.base_url.clone() })
+    }
+
+    fn report(&self, diagnostics: &[Diagnostic], to_stdout: bool) {
+        for d in diagnostics {
+            let line = match self.message_format {
+                MessageFormat::Human => d.to_string(),
+                MessageFormat::Json => serde_json::to_string(d).expect("a diagnostic is plain data"),
+            };
+            if to_stdout && self.message_format == MessageFormat::Json {
+                println!("{line}");
+            } else {
+                eprintln!("{line}");
+            }
+        }
+    }
+
+    /// Reads a 2.0 file, printing its diagnostics. `None` when it has errors.
+    fn load(&self, file: &Path, place: &Place, to_stdout: bool) -> Run<Option<Loaded>> {
+        let name = file.display().to_string();
+        let loaded = v2::load(&name, &place.path, &read(file)?, &place.renderer, &place.options);
+        self.report(&loaded.diagnostics, to_stdout);
+        for (pattern, files) in &loaded.included {
+            eprintln!("{name}: Include: {pattern} is {}", files.join(", "));
+        }
+        Ok(loaded.ok().then_some(loaded))
+    }
+}
+
+fn diagnostic(file: &Path, severity: Severity, code: &str, message: String) -> Diagnostic {
+    let (line, message) = match message.strip_prefix("line ").and_then(|m| m.split_once(": ")) {
+        Some((n, rest)) if n.parse::<usize>().is_ok() => (n.parse().unwrap_or(0), rest.to_string()),
+        _ => (0, message),
+    };
+    Diagnostic { code: code.to_string(), severity, file: file.display().to_string(), line, message }
+}
+
+/// The structured quiz of a file in either syntax, and the parsed quiz
+/// when the file is a 2.0 one. `None` when the file has errors.
+fn compile(file: &Path, common: &Common, place: &Place) -> Run<Option<(File, Option<Quiz>)>> {
+    if file.extension().is_some_and(|e| e == "yml" || e == "yaml") {
+        return match File::from_yaml(&read(file)?) {
+            Ok(f) => Ok(Some((f, None))),
+            Err(e) => {
+                common.report(&[diagnostic(file, Severity::Error, "structured-quiz", e.to_string())], false);
+                Ok(None)
+            }
+        };
+    }
+    let (quiz, parsed) = if common.syntax == "1" {
+        match quizmd::parse(&read(file)?) {
+            Ok(q) => (q, None),
+            Err(e) => {
+                common.report(&[diagnostic(file, Severity::Error, "syntax-1", e.to_string())], false);
+                return Ok(None);
+            }
+        }
+    } else {
+        let Some(loaded) = common.load(file, place, false)? else { return Ok(None) };
+        (loaded.quiz.clone(), Some(loaded.quiz))
+    };
+    match quizmd::build(quiz, &place.renderer) {
+        Ok(f) => Ok(Some((f, parsed))),
+        Err(e) => {
+            common.report(&[diagnostic(file, Severity::Error, "compile", e.to_string())], false);
+            Ok(None)
+        }
+    }
+}
+
+fn export_quiz(quiz: &Path, to: Target, output: Option<&Path>, strict: bool, solutions: bool, base_url: Option<String>, common: &Common) -> Run<bool> {
+    let place = common.place(quiz)?;
+    let Some((file, parsed)) = compile(quiz, common, &place)? else { return Ok(false) };
+    let warnings = |list: &[qti::Diagnostic]| -> Vec<Diagnostic> {
+        list.iter().map(|d| diagnostic(quiz, Severity::Warning, d.code.name(), d.to_string())).collect()
+    };
+    let refuse = |omitted: usize| {
+        let d = diagnostic(quiz, Severity::Error, "strict", format!("{omitted} thing(s) cannot be written as {}; nothing was written (--strict)", to.name()));
+        common.report(&[d], false);
+    };
+    match to {
+        Target::Qti12 | Target::Qti21 => {
+            let Some(output) = output else { return Err(Fatal(format!("--to {} writes a zip; name it with -o", to.name()))) };
+            let version = if to == Target::Qti12 { Version::V1_2 } else { Version::V2_1 };
+            let options = qti::Options { base_url: base_url.unwrap_or(place.base_url) };
+            let package = match qti::export(&file, version, &options) {
+                Ok(p) => p,
+                Err(e) => {
+                    common.report(&[diagnostic(quiz, Severity::Error, "export", e.to_string())], false);
+                    return Ok(false);
+                }
+            };
+            common.report(&warnings(&package.diagnostics), false);
             let omitted = package.omitted().count();
             if strict && omitted > 0 {
-                return Err(format!("{}: {omitted} item(s) cannot be written as {version}; nothing was written (--strict)", quiz.display()));
+                refuse(omitted);
+                return Ok(false);
             }
-            let file = fs::File::create(&output).map_err(|e| format!("{}: {e}", output.display()))?;
-            package.zip(file).map_err(|e| format!("{}: {e}", output.display()))
+            let out = fs::File::create(output).map_err(|e| Fatal(format!("{}: {e}", output.display())))?;
+            package.zip(out).map_err(|e| Fatal(format!("{}: {e}", output.display())))?;
         }
-        Command::Build { quiz, output, render } => {
-            let yaml = load(&quiz, &render.renderer()?)?.to_yaml().map_err(|e| e.to_string())?;
-            match output {
-                Some(path) => fs::write(&path, yaml).map_err(|e| format!("{}: {e}", path.display())),
-                None => std::io::stdout().write_all(yaml.as_bytes()).map_err(|e| e.to_string()),
+        Target::CanvasYaml => {
+            let (yaml, left_out) = qti::canvas_yaml(&file)?;
+            common.report(&warnings(&left_out), false);
+            if strict && !left_out.is_empty() {
+                refuse(left_out.len());
+                return Ok(false);
             }
+            write(output, yaml.as_bytes())?;
         }
-        Command::Check { paths, render } => {
-            let r = render.renderer()?;
-            let mut failed = Vec::new();
-            for file in &paths {
-                match check(file, &r) {
-                    Ok(n) => println!("{}: ok ({n} question{})", file.display(), if n == 1 { "" } else { "s" }),
-                    Err(e) => failed.push(format!("{}: {e}", file.display())),
-                }
+        Target::Json | Target::Html | Target::Typst | Target::Latex => {
+            let Some(parsed) = parsed else {
+                return Err(Fatal(format!("--to {} needs a quiz in the 2.0 syntax; quizmd migrate rewrites a 1.x file", to.name())));
+            };
+            let out = match to {
+                Target::Json => export::Output { text: export::json(&parsed)?, omitted: Vec::new() },
+                Target::Html => export::html(&parsed, &place.renderer, solutions)?,
+                Target::Typst => export::paper(&parsed, export::Paper::Typst, solutions)?,
+                _ => export::paper(&parsed, export::Paper::Latex, solutions)?,
+            };
+            let left_out: Vec<Diagnostic> = out.omitted.iter().map(|m| diagnostic(quiz, Severity::Warning, "unsupported-question-type", m.clone())).collect();
+            common.report(&left_out, false);
+            if strict && !left_out.is_empty() {
+                refuse(left_out.len());
+                return Ok(false);
             }
-            if failed.is_empty() {
-                Ok(())
-            } else {
-                Err(failed.join("\n"))
-            }
+            write(output, out.text.as_bytes())?;
         }
     }
+    Ok(true)
 }
 
-/// Compiles a quiz or a question file and counts its questions.
-fn check(file: &Path, r: &MarkdownRenderer) -> Result<usize, String> {
-    let src = read(file)?;
-    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    let quiz = if quizmd::is_question_file(name) {
-        let mut q = quizmd::parse_questions(&src).map_err(|e| e.to_string())?;
-        q.title = name.to_string();
-        q
-    } else {
-        quizmd::parse(&src).map_err(|e| e.to_string())?
-    };
-    quizmd::build(quiz, r).map(|f| f.items.len()).map_err(|e| e.to_string())
+/// Checks one file, printing what is wrong with it.
+fn check(file: &Path, common: &Common) -> Run<bool> {
+    let place = common.place(file)?;
+    if common.syntax == "1" {
+        let src = read(file)?;
+        let quiz = if place.options.question_file {
+            quizmd::parse_questions(&src).map(|mut q| {
+                q.title = place.path.clone();
+                q
+            })
+        } else {
+            quizmd::parse(&src)
+        };
+        return match quiz.and_then(|q| quizmd::build(q, &place.renderer)) {
+            Ok(f) => {
+                eprintln!("{}: ok ({} items)", file.display(), f.items.len());
+                Ok(true)
+            }
+            Err(e) => {
+                common.report(&[diagnostic(file, Severity::Error, "syntax-1", e.to_string())], true);
+                Ok(false)
+            }
+        };
+    }
+    let Some(loaded) = common.load(file, &place, true)? else { return Ok(false) };
+    let points = v2::total_points(&loaded.quiz);
+    let questions = loaded.quiz.questions.len();
+    // A quiz must also render: its links and images resolve then.
+    let mut quiz = loaded.quiz;
+    if place.options.question_file {
+        quiz.title = place.path.clone();
+    }
+    if let Err(e) = quizmd::build(quiz, &place.renderer) {
+        common.report(&[diagnostic(file, Severity::Error, "compile", e.to_string())], true);
+        return Ok(false);
+    }
+    eprintln!("{}: ok ({questions} item{}, {points} point{})", file.display(), if questions == 1 { "" } else { "s" }, if points == 1.0 { "" } else { "s" });
+    Ok(true)
+}
+
+fn run(cli: Cli) -> Run<bool> {
+    match cli.command {
+        Command::Export { quiz, to, output, strict, solutions, base_url, common } => export_quiz(&quiz, to, output.as_deref(), strict, solutions, base_url, &common),
+        Command::Check { paths, common } => {
+            let mut ok = true;
+            for file in &paths {
+                ok &= check(file, &common)?;
+            }
+            Ok(ok)
+        }
+        Command::Fmt { paths, write: in_place, check } => {
+            let mut ok = true;
+            for file in &paths {
+                let src = read(file)?;
+                match v2::fmt::format(&file.display().to_string(), &src) {
+                    Err(diagnostics) => {
+                        diagnostics.iter().for_each(|d| eprintln!("{d}"));
+                        ok = false;
+                    }
+                    Ok(formatted) if check => {
+                        if formatted != src {
+                            eprintln!("{}: not formatted", file.display());
+                            ok = false;
+                        }
+                    }
+                    Ok(formatted) if in_place => {
+                        if formatted != src {
+                            write(Some(file), formatted.as_bytes())?;
+                            eprintln!("{}: formatted", file.display());
+                        }
+                    }
+                    Ok(formatted) => write(None, formatted.as_bytes())?,
+                }
+            }
+            Ok(ok)
+        }
+        Command::Migrate { paths, write: in_place } => {
+            let mut ok = true;
+            for file in &paths {
+                let name = file.display().to_string();
+                match quizmd::migrate::migrate(&read(file)?, quizmd::is_question_file(&name)) {
+                    Ok(migrated) if in_place => {
+                        write(Some(file), migrated.as_bytes())?;
+                        eprintln!("{name}: migrated");
+                    }
+                    Ok(migrated) => write(None, migrated.as_bytes())?,
+                    Err(e) => {
+                        eprintln!("{}", diagnostic(file, Severity::Error, "syntax-1", e.to_string()));
+                        ok = false;
+                    }
+                }
+            }
+            Ok(ok)
+        }
+        Command::Schema => {
+            println!("{}", export::schema());
+            Ok(true)
+        }
+    }
 }
 
 fn main() -> ExitCode {
     match run(Cli::parse()) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("error: {e}");
-            ExitCode::FAILURE
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(Fatal(e)) => {
+            eprintln!("quizmd: {e}");
+            ExitCode::from(2)
         }
     }
 }

@@ -34,6 +34,12 @@ pub trait Renderer {
     /// Reads a file by its slash-separated path from the repository root,
     /// for `Include:` lines.
     fn read_file(&self, path: &str) -> Result<Vec<u8>>;
+
+    /// The names of the files in a directory, given by its path from the
+    /// root; `Include:` patterns are matched against them.
+    fn list_dir(&self, dir: &str) -> Result<Vec<String>> {
+        Err(Error::new(format!("{dir}: this renderer cannot list directories, so Include: patterns are not available")))
+    }
 }
 
 /// What a link to an outcome resolves to.
@@ -111,12 +117,15 @@ pub struct MarkdownRenderer {
     pub links: Box<dyn LinkResolver>,
     /// Values for `{{ .Vars.name }}` in front matter.
     pub vars: BTreeMap<String, String>,
+    /// Whether a path with no leading / is relative to the file it is
+    /// written in, as in quizmd 2.0, rather than to the root.
+    pub file_relative: bool,
 }
 
 impl MarkdownRenderer {
     /// A renderer rooted at `root` that knows no course.
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        MarkdownRenderer { root: root.into(), dir: String::new(), links: Box::new(StaticLinks::default()), vars: BTreeMap::new() }
+        MarkdownRenderer { root: root.into(), dir: String::new(), links: Box::new(StaticLinks::default()), vars: BTreeMap::new(), file_relative: false }
     }
 
     pub fn with_links(mut self, links: impl LinkResolver + 'static) -> Self {
@@ -206,7 +215,7 @@ impl MarkdownRenderer {
             return Ok(v.to_string());
         }
         let rooted = link.path.starts_with('/');
-        let p = if link.path.starts_with("./") || link.path.starts_with("../") {
+        let p = if link.path.starts_with("./") || link.path.starts_with("../") || (self.file_relative && !rooted) {
             clean_path(&format!("{dir}/{}", link.path))
         } else {
             clean_path(link.path.trim_start_matches('/'))
@@ -302,6 +311,15 @@ impl Renderer for MarkdownRenderer {
             return Err(Error::new(format!("header {key}: only {{{{ .Vars.name }}}} templates are supported, not {text:?}")));
         }
         Ok(out.into_owned())
+    }
+
+    fn list_dir(&self, dir: &str) -> Result<Vec<String>> {
+        if !is_local(dir) && dir != "." {
+            return Err(Error::new(format!("{dir} is not a directory inside the root")));
+        }
+        let path = self.root.join(Path::new(dir));
+        let entries = std::fs::read_dir(&path).map_err(|e| Error::new(format!("{}: {e}", path.display())))?;
+        Ok(entries.filter_map(|e| e.ok()).filter(|e| e.path().is_file()).filter_map(|e| e.file_name().into_string().ok()).collect())
     }
 
     fn read_file(&self, path: &str) -> Result<Vec<u8>> {

@@ -25,12 +25,47 @@ pub struct Quiz {
     /// Quiz options (`Shuffle answers:` and the like), by lowercase name.
     pub options: BTreeMap<String, bool>,
     pub questions: Vec<Question>,
+    /// Whether the quiz was written in the 2.0 syntax.
+    pub syntax2: bool,
+    /// The quiz's pools; a question names its pool by index.
+    pub pools: Vec<Pool>,
+    /// The quiz's `seed`, which changes every generated value.
+    pub seed: String,
+    /// The points of a question that states none (2.0).
+    pub default_points: f64,
+    /// The unit of `Credit:` lines the front matter names: percent or not.
+    pub credit_percent: Option<bool>,
+    /// Tags every question of the quiz gets.
+    pub tags: Vec<String>,
+    /// Whether HTML comments in text are kept (2.0 removes them).
+    pub keep_comments: bool,
+}
+
+/// The worth of one choice of a multiple choice question.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Credit {
+    pub line: usize,
+    /// The index of the choice.
+    pub choice: usize,
+    pub value: f64,
+    /// Whether `value` is a percentage of the question's points.
+    pub percent: bool,
+}
+
+/// A pool: each student gets `pick` of its members.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Pool {
+    pub line: usize,
+    pub title: String,
+    pub pick: usize,
+    pub points_each: f64,
 }
 
 /// What kind of question a [`Question`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuestionType {
     Choice,
+    TrueFalse,
     Multi,
     Short,
     Numeric,
@@ -54,6 +89,7 @@ impl QuestionType {
     pub fn name(self) -> &'static str {
         match self {
             QuestionType::Choice => "choice",
+            QuestionType::TrueFalse => "true-false",
             QuestionType::Multi => "multi-answer",
             QuestionType::Short => "short-answer",
             QuestionType::Numeric => "numeric",
@@ -109,6 +145,21 @@ pub struct Question {
     pub path: String,
     /// The question file this came from; empty for the quiz's own.
     pub file: String,
+
+    /// A name for the question that is unique in its quiz (2.0).
+    pub key: String,
+    pub tags: Vec<String>,
+    /// The answer of a true/false question.
+    pub true_false: Option<bool>,
+    /// The index of the pool the question is a member of.
+    pub pool: Option<usize>,
+    /// The key an `Include:` line picks one question by.
+    pub fragment: String,
+    /// Notes for the grader of an essay.
+    pub grader_notes: String,
+    /// Whether the question states its points.
+    pub points_given: bool,
+    pub credits: Vec<Credit>,
 
     /// `...` after the question text.
     pub feedback: String,
@@ -195,7 +246,7 @@ pub(crate) fn shuffles(settings: &Option<Settings>, quiz: bool) -> bool {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
+pub(crate) enum Mode {
     /// The rest of the line.
     Single,
     /// One paragraph, wrapped lines indented at least two spaces.
@@ -206,10 +257,10 @@ enum Mode {
     NoContent,
 }
 
-struct Pattern {
-    name: &'static str,
-    re: Regex,
-    mode: Mode,
+pub(crate) struct Pattern {
+    pub name: &'static str,
+    pub re: Regex,
+    pub mode: Mode,
 }
 
 fn pat(name: &'static str, re: &str, mode: Mode) -> Pattern {
@@ -218,7 +269,7 @@ fn pat(name: &'static str, re: &str, mode: Mode) -> Pattern {
 }
 
 /// The line patterns, following text2qti's `start_patterns` in its order.
-static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
+pub(crate) static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
     use Mode::*;
     vec![
         pat("question", r"\d+\.", MultiPara),
@@ -308,7 +359,7 @@ struct Parser {
     attr_line: usize,
 }
 
-fn is_fence(line: &str) -> bool {
+pub(crate) fn is_fence(line: &str) -> bool {
     line.trim_end_matches([' ', '\t']) == "---"
 }
 
@@ -639,12 +690,20 @@ fn check_question(q: &mut Question) -> Result<()> {
         }
         _ => {}
     }
+    // What the 2.0 syntax writes outright, 1.x infers.
+    if q.kind == Some(Choice) && is_true_false(&q.choices) {
+        q.true_false = Some(q.choices.iter().any(|c| c.correct && c.text.eq_ignore_ascii_case("true")));
+        q.kind = Some(TrueFalse);
+    }
+    if q.kind == Some(Essay) {
+        q.grader_notes = q.solution.clone();
+    }
     Ok(())
 }
 
 /// Reads the non-blank lines from `i` that are indented, trimmed, such as
 /// a category's items, and the index of the next line.
-fn indented(lines: &[&str], mut i: usize) -> (Vec<String>, usize) {
+pub(crate) fn indented(lines: &[&str], mut i: usize) -> (Vec<String>, usize) {
     let mut out = Vec::new();
     while i < lines.len() {
         let line = lines[i];
@@ -660,7 +719,7 @@ fn indented(lines: &[&str], mut i: usize) -> (Vec<String>, usize) {
 /// Reads a multi-paragraph value: the rest of line `i`, then every line
 /// indented to at least `indent` (tabs counting as four spaces), with blank
 /// lines between. Returns the text and the index of the next line.
-fn gather(lines: &[&str], i: usize, indent: usize) -> (String, usize) {
+pub(crate) fn gather(lines: &[&str], i: usize, indent: usize) -> (String, usize) {
     let first = expand_tabs(lines[i]);
     let rest = first.get(indent..).unwrap_or("");
     let mut text = vec![rest.trim().to_string()];
@@ -685,7 +744,7 @@ fn gather(lines: &[&str], i: usize, indent: usize) -> (String, usize) {
 
 /// Reads a one-paragraph title whose wrapped lines are indented by at
 /// least two spaces.
-fn gather_title(lines: &[&str], i: usize, first: &str) -> (String, usize) {
+pub(crate) fn gather_title(lines: &[&str], i: usize, first: &str) -> (String, usize) {
     let mut text = vec![first.to_string()];
     let mut j = i + 1;
     while j < lines.len() {
@@ -700,7 +759,7 @@ fn gather_title(lines: &[&str], i: usize, first: &str) -> (String, usize) {
 }
 
 /// The width of `s` in bytes with tabs expanded to four columns.
-fn width(s: &str) -> usize {
+pub(crate) fn width(s: &str) -> usize {
     expand_tabs(s).len()
 }
 

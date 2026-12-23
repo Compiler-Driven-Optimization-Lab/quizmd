@@ -102,7 +102,11 @@ fn scan_line(line: &[u8], out: &mut Vec<u8>, spans: &mut Vec<Span>) {
                 continue;
             }
         } else if rest.starts_with(b"[[") {
-            if let Some(end) = find(&rest[2..], b"]]") {
+            if let Some(mut end) = find(&rest[2..], b"]]") {
+                // A blank ends at the first ]] that no ] follows.
+                while rest.get(2 + end + 2) == Some(&b']') {
+                    end += 1;
+                }
                 add(out, false, &rest[2..2 + end]);
                 i += end + 4;
                 continue;
@@ -219,11 +223,16 @@ pub(crate) struct Blank {
     pub distance: i64,
     /// Select.
     pub choices: Vec<Answer>,
+    /// What stands for the answer where a person reads it, when the
+    /// answer itself is a pattern; empty for the answer.
+    pub display: String,
+    /// Every accepted answer (2.0), as written.
+    pub accepted: Vec<String>,
 }
 
 impl Blank {
     pub fn new(kind: BlankKind, answer: impl Into<String>) -> Self {
-        Blank { kind, answer: answer.into(), distance: 0, choices: Vec::new() }
+        Blank { kind, answer: answer.into(), distance: 0, choices: Vec::new(), display: String::new(), accepted: Vec::new() }
     }
 }
 
@@ -262,4 +271,115 @@ pub(crate) fn parse_blank(text: &str) -> Result<Blank> {
         return Err(Error::new("empty [[]] blank"));
     }
     Ok(Blank::new(BlankKind::Exact, text))
+}
+
+/// A pattern that matches any of `answers`, each as written but without
+/// regard to case or to space around it. It uses only what both Canvas's
+/// regular expressions and XML Schema patterns have.
+pub(crate) fn any_of_pattern(answers: &[String]) -> String {
+    let alt = |a: &String| -> String {
+        let mut b = String::new();
+        for c in a.chars() {
+            let (lower, upper) = (c.to_lowercase().to_string(), c.to_uppercase().to_string());
+            if r"\.+*?()|[]{}^$-".contains(c) {
+                b.push('\\');
+                b.push(c);
+            } else if lower != upper && lower.chars().count() == 1 && upper.chars().count() == 1 {
+                b.push_str(&format!("[{lower}{upper}]"));
+            } else {
+                b.push(c);
+            }
+        }
+        b
+    };
+    format!(r"^\s*(?:{})\s*$", answers.iter().map(alt).collect::<Vec<_>>().join("|"))
+}
+
+/// Splits at each `|` that no backslash precedes; `\|` is a bar.
+fn split_bars(s: &str) -> Vec<String> {
+    let mut parts = vec![String::new()];
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' && chars.peek() == Some(&'|') {
+            chars.next();
+            parts.last_mut().expect("one part").push('|');
+        } else if c == '|' {
+            parts.push(String::new());
+        } else {
+            parts.last_mut().expect("one part").push(c);
+        }
+    }
+    parts.iter().map(|p| p.trim().to_string()).collect()
+}
+
+const BLANK_MODES: &[&str] = &["exact", "contains", "close", "regex", "select"];
+
+/// Reads the inside of a 2.0 `[[...]]`. An error is a diagnostic code and
+/// its message.
+pub(crate) fn parse_blank2(text: &str) -> std::result::Result<Blank, (&'static str, String)> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(("blank-empty", r"an empty [[ ]] blank; write the answer inside, or \[[ for a literal [[".into()));
+    }
+    let mode = text.split_once(':').filter(|(_, rest)| rest.is_empty() || rest.starts_with(' ')).map(|(p, rest)| (p.trim(), rest.trim()));
+    if let Some((p, rest)) = mode {
+        let word = p.split_whitespace().next().unwrap_or("");
+        let known = BLANK_MODES.contains(&word) && (p == word || word == "close");
+        if known && rest.is_empty() {
+            return Err(("blank-empty", format!("[[{text}]] has no answer after {p}:")));
+        }
+        let one = |kind: BlankKind| {
+            let mut b = Blank::new(kind, rest);
+            b.accepted = vec![rest.to_string()];
+            b
+        };
+        match (known, word) {
+            (true, "exact") => return Ok(one(BlankKind::Exact)),
+            (true, "contains") => return Ok(one(BlankKind::Contains)),
+            (true, "regex") => {
+                Regex::new(rest).map_err(|e| ("blank-regex", format!("[[regex: {rest}]]: {}", e.to_string().lines().last().unwrap_or("invalid").trim())))?;
+                return Ok(one(BlankKind::Regex));
+            }
+            (true, "select") => {
+                let mut b = Blank::new(BlankKind::Select, "");
+                for c in split_bars(rest) {
+                    let correct = c.starts_with('*');
+                    b.choices.push(Answer { text: c.strip_prefix('*').unwrap_or(&c).trim().to_string(), correct, feedback: String::new() });
+                }
+                if b.choices.len() < 2 || b.choices.iter().filter(|c| c.correct).count() != 1 || b.choices.iter().any(|c| c.text.is_empty()) {
+                    return Err(("blank-select", format!("[[select: {rest}]] needs two or more options separated by |, exactly one marked *")));
+                }
+                return Ok(b);
+            }
+            (true, "close") => {
+                let distance = p["close".len()..].trim().parse::<i64>().ok().filter(|d| *d >= 1);
+                let Some(distance) = distance else {
+                    return Err(("blank-mode", format!("[[{text}]]: close needs an edit distance, as in [[close 2: {rest}]]")));
+                };
+                let mut b = one(BlankKind::Close);
+                b.distance = distance;
+                return Ok(b);
+            }
+            _ => {}
+        }
+        let single = !p.is_empty() && p.chars().all(|c| c.is_ascii_alphabetic());
+        if single {
+            if let Some(m) = BLANK_MODES.iter().find(|m| crate::diag::distance(&p.to_lowercase(), m) <= 1) {
+                return Err(("blank-mode", format!("[[{text}]]: {p}: is not a mode; did you mean {m}:? (write [[exact: {text}]] if the answer really starts with {p}:)")));
+            }
+        }
+    }
+    let answers = split_bars(text);
+    if answers.iter().any(|a| a.is_empty()) {
+        return Err(("blank-empty", format!(r"[[{text}]] has an empty alternative; write \| for a literal bar")));
+    }
+    let mut b = if answers.len() == 1 {
+        Blank::new(BlankKind::Exact, answers[0].clone())
+    } else {
+        let mut b = Blank::new(BlankKind::Regex, any_of_pattern(&answers));
+        b.display = answers[0].clone();
+        b
+    };
+    b.accepted = answers;
+    Ok(b)
 }

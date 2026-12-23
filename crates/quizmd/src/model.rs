@@ -44,6 +44,22 @@ pub struct File {
     pub instructions: String,
     #[serde(default)]
     pub items: Vec<Item>,
+    /// Pools, which an item names by index. Canvas's API has no form for
+    /// them; exporters that have none either leave their members out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pools: Vec<Pool>,
+}
+
+/// A pool: each student gets `pick` of the items that name it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pool {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub pick: usize,
+    #[serde(default, serialize_with = "go_float")]
+    pub points_each: f64,
 }
 
 /// One quiz entry. `entry_type` is `Item` (a question), `Stimulus` (a
@@ -64,6 +80,9 @@ pub struct Item {
     pub properties: Option<Map<String, Value>>,
     #[serde(default, deserialize_with = "null_as_empty")]
     pub entry: Map<String, Value>,
+    /// The index of the pool the item is a member of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<usize>,
 }
 
 /// Reads a string field that YAML may have typed as a number.

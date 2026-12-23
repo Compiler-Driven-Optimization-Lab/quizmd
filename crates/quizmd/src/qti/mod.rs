@@ -98,6 +98,24 @@ pub enum Code {
     RegexUnsupported,
     /// An HTML element QTI cannot hold was left out of some text.
     HtmlDropped,
+    /// A pool was left out: the format's form for pools is not one this
+    /// exporter is known to write correctly.
+    PoolUnsupported,
+}
+
+impl Code {
+    /// The code as diagnostics print it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Code::UnsupportedQuestionType => "unsupported-question-type",
+            Code::BankEntryOmitted => "bank-entry-omitted",
+            Code::UploadLimitDropped => "upload-limit-dropped",
+            Code::AnswerApproximated => "answer-approximated",
+            Code::RegexUnsupported => "regex-unsupported",
+            Code::HtmlDropped => "html-dropped",
+            Code::PoolUnsupported => "pool-unsupported",
+        }
+    }
 }
 
 /// Something an export could not carry over exactly. Not an error: the
@@ -133,7 +151,7 @@ impl Package {
     /// The diagnostics for questions and bank entries that were left out
     /// of the package altogether.
     pub fn omitted(&self) -> impl Iterator<Item = &Diagnostic> {
-        self.diagnostics.iter().filter(|d| matches!(d.code, Code::UnsupportedQuestionType | Code::BankEntryOmitted))
+        self.diagnostics.iter().filter(|d| matches!(d.code, Code::UnsupportedQuestionType | Code::BankEntryOmitted | Code::PoolUnsupported))
     }
 
     /// The file names in the order they are zipped: the manifest first.
@@ -164,6 +182,33 @@ impl Package {
 }
 
 /// Why one item could not be written.
+/// Reports each pool of `f` as left out of `target`, which has no form
+/// for pools that is known to work. Callers skip the pools' items.
+pub(crate) fn omit_pools(f: &File, target: &str, p: &mut Package) {
+    for (i, pool) in f.pools.iter().enumerate() {
+        let members = f.items.iter().filter(|it| it.pool == Some(i)).count();
+        p.warn(
+            Code::PoolUnsupported,
+            &format!("pool {:?}", pool.title),
+            format!("left out the pool and its {members} question(s): pools are not yet verified for {target}"),
+        );
+    }
+}
+
+/// The quiz as Canvas's API describes it, which has no pools: the pools
+/// and their questions are left out, and reported.
+pub fn canvas_yaml(f: &File) -> Result<(String, Vec<Diagnostic>)> {
+    let mut p = Package::default();
+    omit_pools(f, "the Canvas API", &mut p);
+    let mut flat = f.clone();
+    flat.pools.clear();
+    flat.items.retain(|it| it.pool.is_none());
+    for (i, it) in flat.items.iter_mut().enumerate() {
+        it.position = i as i64 + 1;
+    }
+    Ok((flat.to_yaml()?, p.diagnostics))
+}
+
 pub(crate) enum ItemError {
     /// The format has no form for it: the item is left out, with a
     /// diagnostic.

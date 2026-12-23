@@ -1,0 +1,13 @@
+6 error choice-marker
+7 error choice-marker
+8 error list-marker
+9 error list-marker
+10 error marker-space
+14 error question-marker
+18 error unindented-text
+22 error unknown-keyword
+23 error unknown-keyword
+24 error unknown-keyword
+26 error value-continued
+29 error correct-mark-position
+34 error indent-one-column

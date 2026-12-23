@@ -12,9 +12,9 @@ use crate::error::{Error, Result};
 use crate::formula::{format_solution, parse_expr, FormulaAnswer, Pcg, Var};
 use crate::gofmt::{fixed, parse_float, quote_meta};
 use crate::include::expand;
-use crate::inline::{equation, parse_blank, protect, restore, Blank, BlankKind};
+use crate::inline::{any_of_pattern, equation, parse_blank, parse_blank2, protect, restore, Blank, BlankKind};
 use crate::model::{self, File, Item};
-use crate::parse::{is_true_false, parse, shuffles, Answer, Question, QuestionType, Quiz, Settings};
+use crate::parse::{parse, shuffles, Answer, Question, QuestionType, Quiz, Settings};
 use crate::render::{dir_of, Renderer};
 
 /// Reads a text quiz and compiles it.
@@ -90,7 +90,7 @@ pub fn build(mut q: Quiz, r: &dyn Renderer) -> Result<File> {
     for (i, question) in q.questions.iter().enumerate() {
         // ./ links in a question file are relative to that file.
         let dir = (!question.file.is_empty()).then(|| dir_of(&question.file));
-        let mut it = build_item(i, question, &q.options, r, dir.as_deref()).map_err(|e| {
+        let mut it = build_item(i, question, &q, r, dir.as_deref()).map_err(|e| {
             let e = Error::at(question.line, e.message);
             if question.file.is_empty() {
                 e
@@ -100,8 +100,15 @@ pub fn build(mut q: Quiz, r: &dyn Renderer) -> Result<File> {
         })?;
         it.position = i as i64 + 1;
         it.entry.values_mut().for_each(whole_numbers);
-        total += it.points_possible;
+        it.pool = question.pool;
+        if question.pool.is_none() {
+            total += it.points_possible;
+        }
         f.items.push(it);
+    }
+    for p in &q.pools {
+        total += p.pick as f64 * p.points_each;
+        f.pools.push(model::Pool { title: p.title.clone(), pick: p.pick, points_each: p.points_each });
     }
     f.points_possible = total;
     if let Some(v) = front.get("points_possible") {
@@ -153,8 +160,10 @@ fn apply_options(f: &mut File, opts: &BTreeMap<String, bool>) {
     }
 }
 
-fn build_item(index: usize, q: &Question, opts: &BTreeMap<String, bool>, r: &dyn Renderer, dir: Option<&str>) -> Result<Item> {
+fn build_item(index: usize, q: &Question, quiz: &Quiz, r: &dyn Renderer, dir: Option<&str>) -> Result<Item> {
     use QuestionType::*;
+    let opts = &quiz.options;
+    let v2 = quiz.syntax2;
     let kind = q.kind.ok_or_else(|| Error::new("question has no type"))?;
     if kind == Verbatim {
         return Ok(q.item.clone().unwrap_or_default());
@@ -164,8 +173,32 @@ fn build_item(index: usize, q: &Question, opts: &BTreeMap<String, bool>, r: &dyn
         let entry = json!({"title": q.title, "body": body, "instructions": "", "source_url": "", "orientation": "top", "passage": true});
         return Ok(Item { id: q.id.clone(), entry_type: "Stimulus".into(), entry: into_map(entry), ..Default::default() });
     }
-    let mut ids = IdSource::new(format!("{index}\0{}", q.text));
-    let title = if q.title.is_empty() { default_title(&q.text) } else { q.title.clone() };
+    // A key names a question for good, so its IDs survive rewording.
+    let mut ids = IdSource::new(if v2 && !q.key.is_empty() { format!("key\0{}", q.key) } else { format!("{index}\0{}", q.text) });
+    // Code in double backticks is literal even when it names a variable.
+    let mut literals: Vec<String> = Vec::new();
+    let mut text = q.text.clone();
+    if v2 && kind == Formula {
+        for v in q.formula.iter().flat_map(|f| &f.vars) {
+            let token = format!("QZXLIT{}X", literals.len());
+            let code = format!("``{}``", v.name);
+            if text.contains(&code) {
+                text = text.replace(&code, &token);
+                literals.push(format!("<code>{}</code>", v.name));
+            } else {
+                literals.push(String::new());
+            }
+        }
+    }
+    let title = match (q.title.is_empty(), v2) {
+        (false, _) => q.title.clone(),
+        (true, false) => default_title(&q.text),
+        // A blank's answer does not belong in a title.
+        (true, true) => {
+            let (protected, spans) = protect(&q.text);
+            default_title(&restore(&protected, &spans, |s| if s.math { format!("${}$", s.text) } else { "____".to_string() }))
+        }
+    };
     let mut entry = into_map(json!({
         "title": title,
         "calculator_type": "none",
@@ -176,10 +209,10 @@ fn build_item(index: usize, q: &Question, opts: &BTreeMap<String, bool>, r: &dyn
     let mut blanks: Vec<Blank> = Vec::new();
     let mut body = {
         let mut blank_fn = |text: &str| -> Result<String> {
-            blanks.push(parse_blank(text)?);
+            blanks.push(if v2 { parse_blank2(text).map_err(|e| Error::new(e.1))? } else { parse_blank(text)? });
             Ok(format!(r#"<span id="blank_{}"></span>"#, ids.next("blank")))
         };
-        render_text(&q.text, r, dir, Some(&mut blank_fn))?
+        render_text(&text, r, dir, Some(&mut blank_fn))?
     };
     let mut feedback = Map::new();
     for (key, text) in [("neutral", &q.feedback), ("correct", &q.correct), ("incorrect", &q.incorrect)] {
@@ -198,12 +231,11 @@ fn build_item(index: usize, q: &Question, opts: &BTreeMap<String, bool>, r: &dyn
         };
     }
     match kind {
-        Choice if is_true_false(&q.choices) => {
-            let correct = q.choices.iter().find(|c| c.correct).map(|c| c.text.as_str()).unwrap_or("");
+        TrueFalse => {
             put!("interaction_type_slug", json!("true-false"));
             put!("interaction_data", json!({"true_choice": "True", "false_choice": "False"}));
             put!("scoring_algorithm", json!("Equivalence"));
-            put!("scoring_data", json!({"value": correct.eq_ignore_ascii_case("true")}));
+            put!("scoring_data", json!({"value": q.true_false.unwrap_or(false)}));
         }
         Choice | Multi => {
             let (choices, correct, answer_feedback) = build_choices(&q.choices, &mut ids, r, dir)?;
@@ -244,7 +276,11 @@ fn build_item(index: usize, q: &Question, opts: &BTreeMap<String, bool>, r: &dyn
         Short | Fill => {
             if kind == Short {
                 // New Quizzes has no short answer type; it is one blank.
-                let b = if q.answers.len() > 1 {
+                let b = if v2 && q.answers.len() > 1 {
+                    let mut b = Blank::new(BlankKind::Regex, any_of_pattern(&q.answers));
+                    b.display = q.answers[0].clone();
+                    b
+                } else if q.answers.len() > 1 {
                     let alts: Vec<String> = q.answers.iter().map(|a| quote_meta(a)).collect();
                     Blank::new(BlankKind::Regex, format!(r"^\s*(?:{})\s*$", alts.join("|")))
                 } else {
@@ -288,7 +324,7 @@ fn build_item(index: usize, q: &Question, opts: &BTreeMap<String, bool>, r: &dyn
             put!("interaction_data", data);
             put!("properties", props);
             put!("scoring_algorithm", json!("None"));
-            put!("scoring_data", json!({"value": q.solution}));
+            put!("scoring_data", json!({"value": q.grader_notes}));
         }
         Upload => {
             put!("interaction_type_slug", json!("file-upload"));
@@ -372,8 +408,12 @@ fn build_item(index: usize, q: &Question, opts: &BTreeMap<String, bool>, r: &dyn
         }
         Formula => {
             let f = q.formula.as_ref().ok_or_else(|| Error::new("a formula question needs a Formula: line"))?;
-            let value = build_formula(f, &ids.seed)?;
+            let seed = if v2 { formula_seed(&quiz.seed, f) } else { ids.seed.clone() };
+            let value = build_formula(f, &seed)?;
             body = formula_vars(body, &f.vars);
+            for (i, code) in literals.iter().enumerate() {
+                body = body.replace(&format!("QZXLIT{i}X"), code);
+            }
             put!("interaction_type_slug", json!("formula"));
             put!("interaction_data", json!({}));
             put!("scoring_algorithm", json!("Numeric"));
@@ -425,7 +465,8 @@ fn fill_blanks(entry: &mut Map<String, Value>, body: &str, blanks: &[Blank], ids
         let id = ids.next("blank");
         children.insert(i.to_string(), json!({"children": null}));
         let mut bd = json!({"id": id, "answer_type": "openEntry", "choices": null});
-        let mut sd = json!({"blank_text": b.answer, "value": b.answer});
+        let shown = if b.display.is_empty() { &b.answer } else { &b.display };
+        let mut sd = json!({"blank_text": shown, "value": b.answer});
         let algorithm = match b.kind {
             BlankKind::Exact => "TextEquivalence",
             BlankKind::Close => {
@@ -491,7 +532,14 @@ fn upload_data(set: &Settings) -> Value {
 /// Evaluates the formula at random values of its variables to produce the
 /// solutions New Quizzes grades against. The values derive from the
 /// question, so compiling again gives the same solutions.
-fn build_formula(f: &FormulaAnswer, seed: &str) -> Result<Value> {
+/// What a 2.0 formula's generated values derive from: the quiz's seed and
+/// the variables, so that rewording a question does not change them.
+pub(crate) fn formula_seed(quiz_seed: &str, f: &FormulaAnswer) -> String {
+    let vars: Vec<String> = f.vars.iter().map(|v| format!("{} {} {} {}", v.name, v.min, v.max, v.precision)).collect();
+    format!("{quiz_seed}\0{}\0", vars.join("\0"))
+}
+
+pub(crate) fn build_formula(f: &FormulaAnswer, seed: &str) -> Result<Value> {
     let e = parse_expr(&f.expr).map_err(Error::new)?;
     let sum = Sha256::digest(format!("{seed}{}", f.expr).as_bytes());
     let word = |i: usize| u64::from_le_bytes(sum[i..i + 8].try_into().expect("eight bytes"));

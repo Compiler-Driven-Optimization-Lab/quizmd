@@ -1,0 +1,7 @@
+5 error comment-trailing
+10 error stray-fence
+11 error setting-not-applicable
+12 error stray-fence
+14 error fence-outside-text
+18 error fence-outside-text
+22 error comment-unclosed

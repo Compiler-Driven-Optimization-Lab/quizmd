@@ -43,6 +43,22 @@ pub(crate) fn export(f: &File, options: &Options) -> Result<Package> {
     let base = base_url(options)?;
     let test_id = format!("test-{}", slugify(&f.title));
     let (mut refs, mut resources) = (Vec::new(), Vec::new());
+    // A pool is a section of its own, which selects among its items; it
+    // stands where its first member does.
+    let mut pools: Vec<Option<Node>> = f
+        .pools
+        .iter()
+        .enumerate()
+        .map(|(i, pool)| {
+            let id = format!("pool-{}", i + 1);
+            Some(
+                el("assessmentSection", &[("identifier", &id), ("title", &pool.title), ("visible", "false")])
+                    .add(el("selection", &[("select", &pool.pick.to_string())]))
+                    .add(el("ordering", &[("shuffle", "true")])),
+            )
+        })
+        .collect();
+    let mut pool_at: Vec<Option<usize>> = vec![None; f.pools.len()];
     let mut n = 0;
     for (i, it) in f.items.iter().enumerate() {
         let location = format!("item {}", i + 1);
@@ -68,10 +84,20 @@ pub(crate) fn export(f: &File, options: &Options) -> Result<Package> {
         let file = format!("{ITEMS_FOLDER}/{id}.xml");
         p.files.insert(file.clone(), document(&item));
         // Canvas's importer takes a question's points from its weight.
-        refs.push(
-            el("assessmentItemRef", &[("identifier", &id), ("href", &file)])
-                .add(el("weight", &[("identifier", "WEIGHT"), ("value", &num(it.points_possible))])),
-        );
+        let item_ref = el("assessmentItemRef", &[("identifier", &id), ("href", &file)])
+            .add(el("weight", &[("identifier", "WEIGHT"), ("value", &num(it.points_possible))]));
+        match it.pool.filter(|p| *p < pools.len()) {
+            Some(p) => {
+                if pool_at[p].is_none() {
+                    pool_at[p] = Some(refs.len());
+                    refs.push(None);
+                }
+                if let Some(section) = pools[p].as_mut() {
+                    section.push(item_ref);
+                }
+            }
+            None => refs.push(Some(item_ref)),
+        }
         resources
             .push(el("resource", &[("identifier", &id), ("type", ITEM_TYPE), ("href", &file)]).add(metadata(&item)).add(el("file", &[("href", &file)])));
     }
@@ -87,6 +113,12 @@ pub(crate) fn export(f: &File, options: &Options) -> Result<Package> {
         let body = c.convert(&f.instructions);
         section.push(el("rubricBlock", &[("view", "candidate")]).add(raw(div(&body))));
     }
+    let refs: Vec<Node> = (0..refs.len())
+        .filter_map(|i| match refs[i].take() {
+            Some(item_ref) => Some(item_ref),
+            None => pool_at.iter().position(|at| *at == Some(i)).and_then(|p| pools[p].take()),
+        })
+        .collect();
     let section = section.add_all(refs);
     let outcome = |id: &str, value: &str| {
         el("outcomeDeclaration", &[("identifier", id), ("cardinality", "single"), ("baseType", "float")]).add(default_value(value))
