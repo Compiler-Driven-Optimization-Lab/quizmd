@@ -7,9 +7,9 @@ mod common;
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
-use quiztext::model::{File, Item};
-use quiztext::qti::{export, hash_id, Code, Options, Package, Version};
-use quiztext::{compile, MarkdownRenderer, StaticLinks};
+use quizmd::model::{File, Item};
+use quizmd::qti::{export, hash_id, Code, Options, Package, Version};
+use quizmd::{compile, MarkdownRenderer, StaticLinks};
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
@@ -400,7 +400,7 @@ fn export21_skips_bank_entries() {
     assert!(export(&File { title: "Q".into(), ..File::default() }, Version::V2_1, &Options::default()).is_err());
 }
 
-/// Where the reference fails the whole export, quiztext leaves the question
+/// Where the reference fails the whole export, quizmd leaves the question
 /// out and says so: a question type QTI 2.1 cannot hold is not fatal.
 #[test]
 fn export21_unsupported_type_is_not_fatal() {

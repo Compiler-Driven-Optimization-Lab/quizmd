@@ -674,7 +674,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "quiztext"
+name = "quizmd"
 version = "0.1.0"
 dependencies = [
  "comrak",
@@ -692,11 +692,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "quiztext-cli"
+name = "quizmd-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
- "quiztext",
+ "quizmd",
 ]
 
 [[package]]

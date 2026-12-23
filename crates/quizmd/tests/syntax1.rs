@@ -11,9 +11,9 @@ use std::fs;
 use std::path::Path;
 use std::rc::Rc;
 
-use quiztext::formula::format_solution;
-use quiztext::model::File;
-use quiztext::{build, compile, parse, LinkResolver, MarkdownRenderer, StaticLinks};
+use quizmd::formula::format_solution;
+use quizmd::model::File;
+use quizmd::{build, compile, parse, LinkResolver, MarkdownRenderer, StaticLinks};
 use serde_json::{json, Map, Value};
 
 use common::{ARRANGED, GEM5, SCORED};
@@ -291,11 +291,11 @@ fn include() {
     }
 
     // What the reference's Kind.CheckInclude and Kind.Includable do.
-    let read = |p: &str| quiztext::Renderer::read_file(&r, p);
-    assert!(quiztext::read_questions("bank/broken.question.md", &read).is_err(), "a broken question file passed");
-    assert!(quiztext::read_questions("bank/order.question.md", &read).is_ok());
-    assert!(quiztext::is_question_file("amat.question.md"));
-    assert!(!quiztext::is_question_file("quiz.quiz.md"));
+    let read = |p: &str| quizmd::Renderer::read_file(&r, p);
+    assert!(quizmd::read_questions("bank/broken.question.md", &read).is_err(), "a broken question file passed");
+    assert!(quizmd::read_questions("bank/order.question.md", &read).is_ok());
+    assert!(quizmd::is_question_file("amat.question.md"));
+    assert!(!quizmd::is_question_file("quiz.quiz.md"));
 }
 
 #[test]

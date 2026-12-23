@@ -1,4 +1,4 @@
-//! `quiztext`: text quizzes to QTI packages.
+//! `quizmd`: text quizzes to QTI packages.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use quiztext::model::File;
-use quiztext::qti::{self, Version};
-use quiztext::{MarkdownRenderer, StaticLinks};
+use quizmd::model::File;
+use quizmd::qti::{self, Version};
+use quizmd::{MarkdownRenderer, StaticLinks};
 
 #[derive(Parser)]
 #[command(
-    name = "quiztext",
+    name = "quizmd",
     version,
     about = "Turn text quizzes (name.quiz.md) into QTI packages",
     long_about = "Work with text quizzes: quizzes written as name.quiz.md in the plain-text format of \
@@ -111,7 +111,7 @@ fn is_markdown(path: &Path) -> bool {
 
 fn load(path: &Path, r: &MarkdownRenderer) -> Result<File, String> {
     let src = read(path)?;
-    let quiz = if is_markdown(path) { quiztext::compile(&src, r) } else { File::from_yaml(&src) };
+    let quiz = if is_markdown(path) { quizmd::compile(&src, r) } else { File::from_yaml(&src) };
     quiz.map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -160,14 +160,14 @@ fn run(cli: Cli) -> Result<(), String> {
 fn check(file: &Path, r: &MarkdownRenderer) -> Result<usize, String> {
     let src = read(file)?;
     let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    let quiz = if quiztext::is_question_file(name) {
-        let mut q = quiztext::parse_questions(&src).map_err(|e| e.to_string())?;
+    let quiz = if quizmd::is_question_file(name) {
+        let mut q = quizmd::parse_questions(&src).map_err(|e| e.to_string())?;
         q.title = name.to_string();
         q
     } else {
-        quiztext::parse(&src).map_err(|e| e.to_string())?
+        quizmd::parse(&src).map_err(|e| e.to_string())?
     };
-    quiztext::build(quiz, r).map(|f| f.items.len()).map_err(|e| e.to_string())
+    quizmd::build(quiz, r).map(|f| f.items.len()).map_err(|e| e.to_string())
 }
 
 fn main() -> ExitCode {

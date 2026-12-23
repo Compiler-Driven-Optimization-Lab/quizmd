@@ -1,8 +1,8 @@
-# quiztext
+# quizmd
 
 Write a quiz as plain text, get a QTI package.
 
-`quiztext` reads quizzes written as `name.quiz.md` in the plain-text format
+`quizmd` reads quizzes written as `name.quiz.md` in the plain-text format
 of [text2qti](https://github.com/gpoore/text2qti), with extensions (fill in
 multiple blanks, formula, matching, categorization and ordering questions,
 question files, per-question settings), and writes them as:
@@ -16,8 +16,8 @@ It is a Rust port of the quiz compiler and QTI exporters of `canvas-sync`
 
 | Crate | What |
 |---|---|
-| `crates/quiztext` | the library: parser, quiz model, QTI 1.2 and 2.1 writers |
-| `crates/quiztext-cli` | the `quiztext` command |
+| `crates/quizmd` | the library: parser, quiz model, QTI 1.2 and 2.1 writers |
+| `crates/quizmd-cli` | the `quizmd` command |
 
 ```text
 ---
@@ -36,18 +36,18 @@ b)  DRAM
 ```
 
 [docs/format.md](docs/format.md) describes the format, and
-[docs/differences.md](docs/differences.md) how quiztext differs from the Go
+[docs/differences.md](docs/differences.md) how quizmd differs from the Go
 reference and what of it was not ported.
 
 ## The command
 
 ```sh
-cargo build --release          # target/release/quiztext
+cargo build --release          # target/release/quizmd
 
-quiztext qti caches.quiz.md -o caches.zip                     # QTI 1.2, for Canvas
-quiztext qti --qti-version 2.1 caches.quiz.md -o caches.zip   # IMS QTI 2.1
-quiztext build caches.quiz.md                                 # the structured quiz, as YAML
-quiztext check quizzes/*.quiz.md bank/*.question.md           # validate
+quizmd qti caches.quiz.md -o caches.zip                     # QTI 1.2, for Canvas
+quizmd qti --qti-version 2.1 caches.quiz.md -o caches.zip   # IMS QTI 2.1
+quizmd build caches.quiz.md                                 # the structured quiz, as YAML
+quizmd check quizzes/*.quiz.md bank/*.question.md           # validate
 ```
 
 `qti` also takes a structured quiz (`name.quiz.yml`, what `build` prints).
@@ -97,10 +97,10 @@ warnings are `Package::diagnostics`, each with a `Code`:
 ## The library
 
 ```rust
-use quiztext::{compile, qti, MarkdownRenderer};
+use quizmd::{compile, qti, MarkdownRenderer};
 
 let src = "Quiz title: Caches\n\n1.  Which level is closest to the core?\n*a) L1\nb)  DRAM\n";
-let quiz = compile(src, &MarkdownRenderer::new("."))?;          // a quiztext::model::File
+let quiz = compile(src, &MarkdownRenderer::new("."))?;          // a quizmd::model::File
 let package = qti::export(&quiz, qti::Version::V2_1, &qti::Options::default())?;
 for d in &package.diagnostics {
     eprintln!("warning: {d}");
@@ -136,6 +136,6 @@ scripts/compare-with-go.sh /path/to/canvas-sync    # byte-for-byte against the G
 ```
 
 The tests are the Go reference's, ported case for case
-(`crates/quiztext/tests/` and the unit tests beside the code). The script
+(`crates/quizmd/tests/` and the unit tests beside the code). The script
 compiles every quiz of `tests/fixtures/` with both programs and compares
 the structured quiz and every file of both QTI packages.

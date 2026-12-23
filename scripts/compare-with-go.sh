@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compares quiztext's output with the Go reference, canvas-sync, for every
+# Compares quizmd's output with the Go reference, canvas-sync, for every
 # fixture: the structured quiz (as JSON, since the two YAML writers quote
 # differently) and every file of the QTI 1.2 and 2.1 packages, byte for byte.
 #
@@ -14,7 +14,7 @@ go_bin=${1:?usage: compare-with-go.sh <canvas-sync binary> [fixture...]}
 shift
 root=$(cd "$(dirname "$0")/.." && pwd)
 fixtures=$root/tests/fixtures
-rust_bin=$root/target/debug/quiztext
+rust_bin=$root/target/debug/quizmd
 (cd "$root" && cargo build --quiet) || exit 2
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -39,10 +39,10 @@ for quiz in "$@"; do
     for version in 1.2 2.1; do
         rm -rf "$work/go" "$work/rust" "$work"/*.zip; mkdir "$work/go" "$work/rust"
         if ! "$go_bin" -C "$fixtures" quiz qti --version "$version" "$quiz" -o "$work/go.zip" 2>"$work/go/warnings.txt"; then
-            # The reference refuses some quizzes that quiztext writes with a
+            # The reference refuses some quizzes that quizmd writes with a
             # warning (see docs/differences.md); show both sides.
             echo "REFUSED   $name  QTI $version by the reference: $(sed "s|.*$name: ||" "$work/go/warnings.txt")"
-            "$rust_bin" qti "${flags[@]}" --qti-version "$version" "$quiz" -o "$work/rust.zip" 2>&1 | sed "s|.*$name: |          quiztext: |"
+            "$rust_bin" qti "${flags[@]}" --qti-version "$version" "$quiz" -o "$work/rust.zip" 2>&1 | sed "s|.*$name: |          quizmd: |"
             continue
         fi
         "$rust_bin" qti "${flags[@]}" --base-url https://canvas.example.edu --qti-version "$version" "$quiz" -o "$work/rust.zip" 2>"$work/rust/warnings.txt"

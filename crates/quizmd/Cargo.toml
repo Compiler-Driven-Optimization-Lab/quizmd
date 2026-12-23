@@ -1,5 +1,5 @@
 [package]
-name = "quiztext"
+name = "quizmd"
 description = "Parse text2qti-style text quizzes and export them as QTI 1.2 or IMS QTI 2.1"
 version.workspace = true
 edition.workspace = true

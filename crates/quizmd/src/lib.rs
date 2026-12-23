@@ -12,7 +12,7 @@
 //!    form Canvas imports as a New Quiz) or an IMS QTI 2.1 package.
 //!
 //! ```
-//! use quiztext::{compile, qti, MarkdownRenderer};
+//! use quizmd::{compile, qti, MarkdownRenderer};
 //!
 //! let src = "Quiz title: Caches\n\n1.  Which level is closest to the core?\n*a) L1\nb)  DRAM\n";
 //! let quiz = compile(src, &MarkdownRenderer::new(".")).unwrap();
