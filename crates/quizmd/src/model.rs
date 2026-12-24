@@ -48,6 +48,12 @@ pub struct File {
     /// them; exporters that have none either leave their members out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pools: Vec<Pool>,
+
+    /// Whether the quiz was written in the 2.0 syntax. The QTI 2.1 writer
+    /// then scores as the standard defines; for a 1.x quiz it writes what
+    /// the Go reference writes, byte for byte, defects included.
+    #[serde(skip)]
+    pub syntax2: bool,
 }
 
 /// A pool: each student gets `pick` of the items that name it.

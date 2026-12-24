@@ -195,18 +195,26 @@ pub(crate) fn omit_pools(f: &File, target: &str, p: &mut Package) {
     }
 }
 
-/// The quiz as Canvas's API describes it, which has no pools: the pools
-/// and their questions are left out, and reported.
-pub fn canvas_yaml(f: &File) -> Result<(String, Vec<Diagnostic>)> {
-    let mut p = Package::default();
-    omit_pools(f, "the Canvas API", &mut p);
+/// The quiz without its pools and their questions: what a format with no
+/// form for pools is given. Its total is what is left.
+pub(crate) fn without_pools(f: &File) -> File {
     let mut flat = f.clone();
+    let pooled: f64 = f.pools.iter().map(|p| p.pick as f64 * p.points_each).sum();
+    flat.points_possible = (f.points_possible - pooled).max(0.0);
     flat.pools.clear();
     flat.items.retain(|it| it.pool.is_none());
     for (i, it) in flat.items.iter_mut().enumerate() {
         it.position = i as i64 + 1;
     }
-    Ok((flat.to_yaml()?, p.diagnostics))
+    flat
+}
+
+/// The quiz as Canvas's API describes it, which has no pools: the pools
+/// and their questions are left out, and reported.
+pub fn canvas_yaml(f: &File) -> Result<(String, Vec<Diagnostic>)> {
+    let mut p = Package::default();
+    omit_pools(f, "the Canvas API", &mut p);
+    Ok((without_pools(f).to_yaml()?, p.diagnostics))
 }
 
 pub(crate) enum ItemError {

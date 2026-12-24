@@ -318,6 +318,7 @@ impl Renderer for MarkdownRenderer {
             return Err(Error::new(format!("{dir} is not a directory inside the root")));
         }
         let path = self.root.join(Path::new(dir));
+        self.inside(&path)?;
         let entries = std::fs::read_dir(&path).map_err(|e| Error::new(format!("{}: {e}", path.display())))?;
         Ok(entries.filter_map(|e| e.ok()).filter(|e| e.path().is_file()).filter_map(|e| e.file_name().into_string().ok()).collect())
     }
@@ -327,10 +328,29 @@ impl Renderer for MarkdownRenderer {
             return Err(Error::new(format!("{path} is not a path inside the course repository")));
         }
         let file = self.root.join(Path::new(path));
+        self.inside(&file)?;
         std::fs::read(&file).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => Error::new(format!("open {}: no such file or directory", file.display())),
             _ => Error::new(format!("open {}: {e}", file.display())),
         })
+    }
+}
+
+/// What an error says when a path leads out of the root by a link.
+pub(crate) const OUTSIDE: &str = "outside the root directory";
+
+impl MarkdownRenderer {
+    /// In 2.0, a file is read only from under the root, whatever links
+    /// its path goes through. (A file that does not exist is left for the
+    /// read to report.)
+    fn inside(&self, path: &Path) -> Result<()> {
+        if !self.file_relative {
+            return Ok(());
+        }
+        match (path.canonicalize(), self.root.canonicalize()) {
+            (Ok(real), Ok(root)) if !real.starts_with(&root) => Err(Error::new(format!("{} is a link to a file {OUTSIDE}", path.display()))),
+            _ => Ok(()),
+        }
     }
 }
 

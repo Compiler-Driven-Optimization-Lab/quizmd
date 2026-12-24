@@ -54,6 +54,17 @@ pub fn load(name: &str, path: &str, src: &str, r: &dyn Renderer, opts: &Options)
     out
 }
 
+/// Whether a file, taken alone, is already in the 2.0 syntax: it parses
+/// with no error but for the variables it uses, which only its project
+/// may know.
+pub fn is_v2(src: &str, question_file: bool) -> bool {
+    let mut d = Diags::new("");
+    parse::parse(src, &Options { question_file, ..Options::default() }, &mut d);
+    d.list.iter().all(|x| x.severity != Severity::Error || x.code == "unknown-variable")
+}
+
+use crate::render::OUTSIDE;
+
 fn glob_match(pattern: &str, name: &str) -> bool {
     let re = format!("^{}$", regex::escape(pattern).replace(r"\*", ".*"));
     Regex::new(&re).is_ok_and(|re| re.is_match(name))
@@ -98,7 +109,7 @@ fn include_files(q: &Question, path: &str, r: &dyn Renderer, out: &mut Loaded) -
     if !q.fragment.is_empty() {
         return Err(("include-key-not-found", format!("Include: {}: #{} picks one question of one file, not of a pattern", q.path, q.fragment)));
     }
-    let mut names: Vec<String> = r.list_dir(dir).map_err(|e| ("include-not-found", format!("Include: {}: {}", q.path, e.message)))?;
+    let mut names: Vec<String> = r.list_dir(dir).map_err(|e| (if e.message.contains(OUTSIDE) { "path-outside-root" } else { "include-not-found" }, format!("Include: {}: {}", q.path, e.message)))?;
     names.retain(|n| glob_match(base, n));
     names.sort();
     let files: Vec<String> = names.iter().map(|n| if dir == "." { n.clone() } else { format!("{dir}/{n}") }).collect();
@@ -112,9 +123,11 @@ fn include_files(q: &Question, path: &str, r: &dyn Renderer, out: &mut Loaded) -
 /// Reads the questions an `Include:` line stands for into `questions`.
 fn include(q: &Question, path: &str, keep_html_comments: bool, r: &dyn Renderer, out: &mut Loaded, questions: &mut Vec<Question>) -> Result<(), IncludeError> {
     for file in include_files(q, path, r, out)? {
-        let data = r.read_file(&file).map_err(|e| ("include-not-found", format!("Include: {}: {}", q.path, e.message)))?;
+        let outside = |e: &crate::Error| if e.message.contains(OUTSIDE) { "path-outside-root" } else { "include-not-found" };
+        let data = r.read_file(&file).map_err(|e| (outside(&e), format!("Include: {}: {}", q.path, e.message)))?;
+        let text = String::from_utf8(data).map_err(|_| ("include-not-utf8", format!("Include: {}: {file} is not UTF-8", q.path)))?;
         let mut d = Diags::new(&file);
-        let sub = parse::parse(&String::from_utf8_lossy(&data), &Options { question_file: true, keep_html_comments, ..Default::default() }, &mut d);
+        let sub = parse::parse(&text, &Options { question_file: true, keep_html_comments, ..Default::default() }, &mut d);
         let failed = d.errors() > 0;
         let mut found = false;
         for mut question in sub.questions {

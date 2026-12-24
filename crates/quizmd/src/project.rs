@@ -33,7 +33,9 @@ pub struct Canvas {
 fn scalar(v: &toml::Value) -> Option<String> {
     match v {
         toml::Value::String(s) => Some(s.clone()),
-        toml::Value::Integer(_) | toml::Value::Float(_) | toml::Value::Boolean(_) | toml::Value::Datetime(_) => Some(v.to_string()),
+        toml::Value::Integer(_) | toml::Value::Float(_) | toml::Value::Boolean(_) => Some(v.to_string()),
+        // As written: a date without quotes is still that date.
+        toml::Value::Datetime(d) => Some(d.to_string()),
         _ => None,
     }
 }
@@ -78,6 +80,9 @@ mod tests {
     fn reads_a_project_file() {
         let p = Project::parse("[vars]\ndue = \"soon\"\nn = 3\n[canvas]\ncourse_id = 7\n[canvas.files]\na = \"/x\"\n").unwrap();
         assert_eq!(p.vars()["n"], "3");
+        let dated = Project::parse("[vars]\ndue = 2026-12-10T23:59:00-07:00\nday = 2026-01-02\n").unwrap();
+        assert_eq!(dated.vars()["due"], "2026-12-10T23:59:00-07:00");
+        assert_eq!(dated.vars()["day"], "2026-01-02");
         assert_eq!(p.course_id(), "7");
         assert_eq!(p.canvas.files["a"], "/x");
         assert!(Project::parse("[other]\n").is_err());

@@ -222,9 +222,23 @@ pub(crate) fn parse(src: &str, opts: &Options, d: &mut Diags) -> Quiz {
             keep_comments = map.get("keep_html_comments") == Some(&Value::Bool(true));
             apply_front(&mut quiz, &mut map, &lines, next, opts, d);
             quiz.keep_comments = keep_comments;
+            // A comment in the description is a note too.
+            if !keep_comments {
+                if let Some(Value::String(text)) = quiz.front.as_mut().and_then(|f| f.get_mut("instructions")) {
+                    *text = super::lex::strip_comments(text);
+                }
+            }
         }
     }
-    let elements = Lexer { lines: &lines, keep_comments }.run(first, d);
+    let mut elements = Lexer { lines: &lines, keep_comments }.run(first, d);
+    if !keep_comments {
+        // The value of a line keyword is text as well: Match:, Answer:, a title.
+        for e in &mut elements {
+            if matches!(e.tok, Tok::Kw(_) | Tok::Numeric) && e.text.contains("<!--") {
+                e.text = super::lex::strip_comments(&e.text).split_whitespace().collect::<Vec<_>>().join(" ");
+            }
+        }
+    }
     let mut b = Builder {
         d,
         quiz,
@@ -818,7 +832,9 @@ impl Builder<'_> {
             }
             Kw::Formula => {
                 if self.set_type(line, QuestionType::Formula) {
-                    match parse_expr(&text) {
+                    // The parser recurses on every bracket and operator.
+                    let nested = text.chars().filter(|c| "(-^".contains(*c)).count();
+                    match if text.len() > 1000 || nested > 200 { Err("the formula is too long or too deeply nested".to_string()) } else { parse_expr(&text) } {
                         Ok(_) => formula(q!()).expr = text,
                         Err(err) => self.d.err(line, "formula-syntax", format!("Formula: {err}")),
                     }
@@ -980,6 +996,9 @@ impl Builder<'_> {
             }
         }
         let correct = q.choices.iter().filter(|c| c.correct).count();
+        if q.choices.len() > MAX_CHOICES {
+            d.err(line, "choice-count", format!("a question has at most {MAX_CHOICES} choices, and this one has {}", q.choices.len()));
+        }
         use QuestionType::*;
         match kind {
             Choice => {
@@ -1042,9 +1061,15 @@ fn formula(q: &mut Question) -> &mut FormulaAnswer {
     q.formula.get_or_insert_with(|| FormulaAnswer { count: 10, ..Default::default() })
 }
 
+/// The most points one question or pool member is worth.
+const MAX_POINTS: f64 = 1e6;
+
+/// The most choices a question has: one for each letter.
+const MAX_CHOICES: usize = 26;
+
 fn points(text: &str) -> Option<f64> {
     let c = POINTS_RE.captures(text.trim())?;
-    crate::parse::number(&c[1]).ok().and_then(|n| parse_float(&n)).filter(|p| *p >= 0.0)
+    crate::parse::number(&c[1]).ok().and_then(|n| parse_float(&n)).filter(|p| p.is_finite() && *p >= 0.0 && *p <= MAX_POINTS)
 }
 
 const RESERVED: &[&str] = &["pi", "e", "sqrt", "abs", "ln", "log", "exp", "sin", "cos", "tan", "asin", "acos", "atan", "floor", "ceil", "round", "min", "max", "pow"];

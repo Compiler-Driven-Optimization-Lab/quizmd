@@ -57,10 +57,14 @@ pub(crate) fn export(f: &File, options: &Options) -> Result<Package> {
     let mut section = el("section", &[("ident", "root_section")]);
     let mut n = 0;
     super::omit_pools(f, "Canvas QTI 1.2", &mut p);
+    let flat;
+    let f = if f.pools.is_empty() {
+        f
+    } else {
+        flat = super::without_pools(f);
+        &flat
+    };
     for (i, it) in f.items.iter().enumerate() {
-        if it.pool.is_some() {
-            continue;
-        }
         let mut c = Ctx { base: base.as_ref(), package: &mut p, location: format!("item {}", i + 1) };
         let id = hash_id(&format!("{ident}\0{i}"));
         let item = match it.entry_type.as_str() {

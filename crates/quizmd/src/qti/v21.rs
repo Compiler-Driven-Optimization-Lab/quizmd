@@ -45,19 +45,9 @@ pub(crate) fn export(f: &File, options: &Options) -> Result<Package> {
     let (mut refs, mut resources) = (Vec::new(), Vec::new());
     // A pool is a section of its own, which selects among its items; it
     // stands where its first member does.
-    let mut pools: Vec<Option<Node>> = f
-        .pools
-        .iter()
-        .enumerate()
-        .map(|(i, pool)| {
-            let id = format!("pool-{}", i + 1);
-            Some(
-                el("assessmentSection", &[("identifier", &id), ("title", &pool.title), ("visible", "false")])
-                    .add(el("selection", &[("select", &pool.pick.to_string())]))
-                    .add(el("ordering", &[("shuffle", "true")])),
-            )
-        })
-        .collect();
+    let mut members: Vec<Vec<Node>> = vec![Vec::new(); f.pools.len()];
+    let mut written = 0.0;
+    V2.set(f.syntax2);
     let mut pool_at: Vec<Option<usize>> = vec![None; f.pools.len()];
     let mut n = 0;
     for (i, it) in f.items.iter().enumerate() {
@@ -86,17 +76,18 @@ pub(crate) fn export(f: &File, options: &Options) -> Result<Package> {
         // Canvas's importer takes a question's points from its weight.
         let item_ref = el("assessmentItemRef", &[("identifier", &id), ("href", &file)])
             .add(el("weight", &[("identifier", "WEIGHT"), ("value", &num(it.points_possible))]));
-        match it.pool.filter(|p| *p < pools.len()) {
+        match it.pool.filter(|p| *p < members.len()) {
             Some(p) => {
                 if pool_at[p].is_none() {
                     pool_at[p] = Some(refs.len());
                     refs.push(None);
                 }
-                if let Some(section) = pools[p].as_mut() {
-                    section.push(item_ref);
-                }
+                members[p].push(item_ref);
             }
-            None => refs.push(Some(item_ref)),
+            None => {
+                written += it.points_possible;
+                refs.push(Some(item_ref));
+            }
         }
         resources
             .push(el("resource", &[("identifier", &id), ("type", ITEM_TYPE), ("href", &file)]).add(metadata(&item)).add(el("file", &[("href", &file)])));
@@ -113,6 +104,23 @@ pub(crate) fn export(f: &File, options: &Options) -> Result<Package> {
         let body = c.convert(&f.instructions);
         section.push(el("rubricBlock", &[("view", "candidate")]).add(raw(div(&body))));
     }
+    // A pool gives no more questions than were written for it, and a pool
+    // with none is left out.
+    let mut pools: Vec<Option<Node>> = Vec::new();
+    for (i, pool) in f.pools.iter().enumerate() {
+        let kept = std::mem::take(&mut members[i]);
+        let pick = pool.pick.min(kept.len());
+        written += pick as f64 * pool.points_each;
+        pools.push((!kept.is_empty()).then(|| {
+            el("assessmentSection", &[("identifier", &format!("pool-{}", i + 1)), ("title", &pool.title), ("visible", "false")])
+                .add(el("selection", &[("select", &pick.to_string())]))
+                .add(el("ordering", &[("shuffle", "true")]))
+                .add_all(kept)
+        }));
+    }
+    // What a student can score is what was written; they differ when a
+    // pool's question had to be left out.
+    let max_score = if f.pools.is_empty() { f.points_possible } else { written };
     let refs: Vec<Node> = (0..refs.len())
         .filter_map(|i| match refs[i].take() {
             Some(item_ref) => Some(item_ref),
@@ -126,7 +134,7 @@ pub(crate) fn export(f: &File, options: &Options) -> Result<Package> {
     let total = |id: &str| el("setOutcomeValue", &[("identifier", id)]).add(el("sum", &[]).add(el("testVariables", &[("variableIdentifier", id)])));
     let test = el("assessmentTest", &[("xmlns", NS), ("xmlns:xsi", XSI), ("xsi:schemaLocation", SCHEMA), ("identifier", &test_id), ("title", &f.title)])
         .add(outcome("SCORE", "0"))
-        .add(outcome("MAXSCORE", &num(f.points_possible)))
+        .add(outcome("MAXSCORE", &num(max_score)))
         .add(el("testPart", &[("identifier", "part-1"), ("navigationMode", "nonlinear"), ("submissionMode", "simultaneous")]).add(section))
         .add(el("outcomeProcessing", &[]).add(total("SCORE")).add(total("MAXSCORE")));
     p.files.insert("assessment.xml".into(), document(&test));
@@ -513,6 +521,22 @@ fn ordering(q: &mut Parts, data: &Value, order: &[Value], props: &Value, points:
     q.processing.push(if_then(el("match", &[]).add(variable("RESPONSE")).add(correct_of("RESPONSE")), vec![set_score(points)]));
 }
 
+thread_local! {
+    /// Whether the quiz being written is a 2.0 one ([`File::syntax2`]).
+    static V2: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The identifier of a dropdown's choice. In a 2.0 quiz it names its
+/// blank, so that two blanks with the same choice, or a choice called
+/// SCORE, do not share an identifier.
+fn blank_choice(blank: usize, id: String) -> String {
+    if V2.get() {
+        format!("b{}-{id}", blank + 1)
+    } else {
+        id
+    }
+}
+
 /// The condition under which `response` matches one of a numeric
 /// question's answers.
 fn numeric_condition(v: &Value, response: Node) -> std::result::Result<Node, String> {
@@ -522,6 +546,18 @@ fn numeric_condition(v: &Value, response: Node) -> std::result::Result<Node, Str
         "marginOfError" => {
             let mode = if str(field(v, "margin_type")) == "percent" { "relative" } else { "absolute" };
             let m = str(field(v, "margin"));
+            // The standard measures a relative tolerance from the first
+            // operand, so the reference's form, with the response first,
+            // accepts another range than the one written; and it has no
+            // meaning below zero. A 2.0 quiz states the bounds.
+            if V2.get() && mode == "relative" {
+                if let (Some(value), Some(margin)) = (parse_float(&value), parse_float(&m)) {
+                    let delta = (value * margin / 100.0).abs();
+                    return Ok(el("and", &[])
+                        .add(el("gte", &[]).add(response.clone()).add(float_value(&num(value - delta))))
+                        .add(el("lte", &[]).add(response).add(float_value(&num(value + delta)))));
+                }
+            }
             Ok(el("equal", &[("toleranceMode", mode), ("tolerance", &format!("{m} {m}"))]).add(response).add(float_value(&value)))
         }
         "withinARange" => Ok(el("and", &[])
@@ -605,6 +641,10 @@ fn formula(q: &mut Parts, value: &Value, points: f64, c: &mut Converter) -> std:
         let margin = json!({"type": "marginOfError", "value": "0", "margin": field(numeric, "margin"), "margin_type": field(numeric, "margin_type")});
         cond = numeric_condition(&margin, variable("RESPONSE")).map_err(ItemError::Invalid)?;
         cond.kids[1] = variable("ANSWER").into();
+        if V2.get() {
+            // The tolerance is measured from the first operand: the answer.
+            cond.kids.swap(0, 1);
+        }
     }
     q.processing.push(if_then(cond, vec![set_score(points)]));
     c.vars = names;
@@ -682,10 +722,10 @@ fn blanks(q: &mut Parts, data: &Value, scoring: &[Value], points: f64, c: &mut C
             let mut interaction = el("inlineChoiceInteraction", &[("responseIdentifier", &resp), ("shuffle", "false")]);
             for ch in list(field(d, "choices")) {
                 let label = plain(&str(field(ch, "item_body")));
-                let cid = ids.named("choice", &str(field(ch, "id")), &label);
+                let cid = blank_choice(i, ids.named("choice", &str(field(ch, "id")), &label));
                 interaction.push(el("inlineChoice", &[("identifier", &cid)]).add(text(label)));
             }
-            let correct = ids.get("choice", &str(field(sd, "value")));
+            let correct = blank_choice(i, ids.get("choice", &str(field(sd, "value"))));
             q.responses.push(response(&resp, "single", "identifier").add(correct_response([correct])));
             interactions.insert(bid.clone(), interaction);
             cond = Some(el("match", &[]).add(variable(&resp)).add(correct_of(&resp)));
@@ -726,13 +766,19 @@ fn blanks(q: &mut Parts, data: &Value, scoring: &[Value], points: f64, c: &mut C
             q.responses.push(decl);
             interactions.insert(
                 bid.clone(),
-                el("textEntryInteraction", &[("responseIdentifier", &resp), ("expectedLength", &answer.len().max(10).to_string())]),
+                el("textEntryInteraction", &[("responseIdentifier", &resp), ("expectedLength", &if V2.get() { "15".to_string() } else { answer.len().max(10).to_string() })]),
             );
         }
         if let Some(cond) = cond {
             let add = el("setOutcomeValue", &[("identifier", "SCORE")]).add(el("sum", &[]).add(variable("SCORE")).add(float_value(&num(share))));
             q.processing.push(if_then(cond, vec![add]));
         }
+    }
+    if V2.get() && share > 0.0 {
+        // The shares are floating-point numbers and need not sum to the
+        // points: with every blank right, the score is the points.
+        let all = el("gt", &[]).add(variable("SCORE")).add(float_value(&num(points - share / 2.0)));
+        q.processing.push(if_then(all, vec![set_score(points)]));
     }
     c.blanks = Some(interactions);
     Ok(defs.iter().map(|d| str(field(d, "id"))).collect())

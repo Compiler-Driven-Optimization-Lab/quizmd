@@ -106,6 +106,7 @@ pub fn build(mut q: Quiz, r: &dyn Renderer) -> Result<File> {
         }
         f.items.push(it);
     }
+    f.syntax2 = q.syntax2;
     for p in &q.pools {
         total += p.pick as f64 * p.points_each;
         f.pools.push(model::Pool { title: p.title.clone(), pick: p.pick, points_each: p.points_each });

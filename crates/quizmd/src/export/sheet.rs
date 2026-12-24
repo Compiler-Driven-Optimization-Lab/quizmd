@@ -143,13 +143,26 @@ fn question(q: &Question, quiz: &Quiz, solutions: bool, omitted: &mut Vec<String
             let f = q.formula.clone().unwrap_or_default();
             let value = build_formula(&f, &formula_seed(&quiz.seed, &f))?;
             let first = &value["generated_solutions"][0];
-            for v in &f.vars {
-                let literal = format!("``{}``", v.name);
-                text = text.replace(&literal, "\u{e002}");
-                let input = first["inputs"].as_array().and_then(|a| a.iter().find(|i| i["name"] == v.name.as_str()));
-                let shown = input.and_then(|i| i["value"].as_f64()).map(|x| crate::gofmt::fixed(x, v.precision)).unwrap_or_default();
-                text = text.replace(&format!("`{}`", v.name), &shown).replace('\u{e002}', &format!("`{}`", v.name));
+            // A span in double backticks is literal code, whatever it holds.
+            static LITERAL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"``.+?``").expect("pattern"));
+            let fill = |part: &str| {
+                let mut part = part.to_string();
+                for v in &f.vars {
+                    let input = first["inputs"].as_array().and_then(|a| a.iter().find(|i| i["name"] == v.name.as_str()));
+                    let shown = input.and_then(|i| i["value"].as_f64()).map(|x| crate::gofmt::fixed(x, v.precision)).unwrap_or_default();
+                    part = part.replace(&format!("`{}`", v.name), &shown);
+                }
+                part
+            };
+            let mut filled = String::new();
+            let mut at = 0;
+            for m in LITERAL.find_iter(&text) {
+                filled.push_str(&fill(&text[at..m.start()]));
+                filled.push_str(m.as_str());
+                at = m.end();
             }
+            filled.push_str(&fill(&text[at..]));
+            text = filled;
             after.push(Part::Lines(1));
             let margin = if f.margin.is_empty() { String::new() } else { format!(" ± {}{}", f.margin, if f.margin_type == "percent" { "%" } else { "" }) };
             after.push(answer(format!("{}{margin} (from `{}`)", plain(first["output"].as_str().unwrap_or("")), f.expr)));

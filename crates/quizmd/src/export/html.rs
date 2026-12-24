@@ -35,9 +35,21 @@ img { max-width: 100%; }
 @media print { body { margin: 0; max-width: none; } .note { background: none; } }
 "#;
 
-const MATHJAX: &str = r#"<script>window.MathJax = { tex: { inlineMath: [['\\(', '\\)']] } };</script>
+const MATHJAX: &str = r#"<script>window.MathJax = { loader: { load: ['ui/safe'] }, tex: { inlineMath: [['\\(', '\\)']] } };</script>
 <script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
 "#;
+
+/// Keeps the HTML of a quiz to what shows text: no scripts, no event
+/// handlers, no links but to the web and to mail. A quiz may hold HTML,
+/// and may include question files that someone else wrote.
+fn sanitize(html: &str) -> String {
+    ammonia::Builder::default()
+        .add_generic_attributes(["class", "align"])
+        .url_schemes(["http", "https", "mailto"].into())
+        .link_rel(Some("noopener noreferrer"))
+        .clean(html)
+        .to_string()
+}
 
 struct Page<'a> {
     r: &'a dyn Renderer,
@@ -48,7 +60,7 @@ impl Page<'_> {
     /// Renders Markdown, with math left for MathJax and blanks as lines.
     fn md(&self, text: &str, dir: Option<&str>) -> Result<String> {
         let (protected, spans) = protect(text);
-        let html = self.r.fragment(&protected, dir)?;
+        let html = sanitize(&self.r.fragment(&protected, dir)?);
         let html = restore(&html, &spans, |s| {
             if s.math {
                 self.math.set(true);

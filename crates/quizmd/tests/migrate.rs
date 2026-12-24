@@ -89,6 +89,8 @@ fn migrated_fixtures_compile_to_the_same_quiz() {
         let name = rel.to_str().unwrap();
         let src = fs::read_to_string(file).unwrap();
         let migrated = quizmd::migrate::migrate(&src, name.ends_with(".question.md")).unwrap_or_else(|e| panic!("{name}: {e}"));
+        // Migrating twice is migrating once: a 2.0 file is left as it is.
+        assert_eq!(quizmd::migrate::migrate(&migrated, name.ends_with(".question.md")).unwrap(), migrated, "{name}: second migration");
         let to = tmp.path().join(rel);
         fs::create_dir_all(to.parent().unwrap()).unwrap();
         fs::write(&to, &migrated).unwrap();

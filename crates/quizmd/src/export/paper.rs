@@ -25,6 +25,62 @@ struct Writer {
     math: Cell<bool>,
 }
 
+/// A URL as an argument of \href or \url: what TeX would read as markup
+/// is percent-encoded, which leaves the address the same.
+fn latex_url(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    for c in url.chars() {
+        match c {
+            '%' => out.push_str("\\%"),
+            '#' => out.push_str("\\#"),
+            '\\' | '{' | '}' | '^' | '~' | '$' | '&' | ' ' | '"' | '<' | '>' | '|' | '`' => out.push_str(&format!("\\%{:02X}", c as u32)),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Whether LaTeX math uses a command that reads or writes files, runs
+/// programs or redefines TeX: such math is shown as its source instead.
+/// This keeps the plain mistakes and the plain attacks out; it does not
+/// make TeX a sandbox.
+fn unsafe_math(tex: &str) -> bool {
+    const COMMANDS: &[&str] = &[
+        "input", "include", "openin", "openout", "read", "write", "immediate", "closein", "closeout", "catcode", "csname", "def", "edef", "gdef",
+        "xdef", "let", "futurelet", "newcommand", "renewcommand", "providecommand", "usepackage", "documentclass", "special", "pdf", "lua",
+        "directlua", "verbatiminput", "lstinputlisting", "includegraphics", "newread", "newwrite", "expandafter", "scantokens", "jobname",
+        "endinput", "end", "begin", "loop", "href", "url",
+    ];
+    let mut rest = tex;
+    while let Some(i) = rest.find('\\') {
+        rest = &rest[i + 1..];
+        let name: String = rest.chars().take_while(|c| c.is_ascii_alphabetic() || *c == '@').collect();
+        // \begin and \end are for environments of math, such as matrices.
+        if matches!(name.as_str(), "begin" | "end") {
+            let arg: String = rest[name.len()..].trim_start().chars().take_while(|c| *c != '}').collect();
+            let env = arg.trim_start_matches('{').trim_end_matches('*');
+            if !matches!(env, "matrix" | "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix" | "smallmatrix" | "cases" | "aligned" | "array" | "split" | "gathered") {
+                return true;
+            }
+        } else if COMMANDS.contains(&name.as_str()) || name.starts_with("pdf") || name.starts_with("lua") || name.contains('@') {
+            return true;
+        }
+    }
+    false
+}
+
+/// A code block in LaTeX. The verbatim environment ends at its own
+/// closing line wherever that stands, so code that holds one is set line
+/// by line instead.
+fn latex_code(w: &Writer, literal: &str) -> String {
+    if !literal.contains("\\end{verbatim}") {
+        return format!("\\begin{{verbatim}}\n{literal}\n\\end{{verbatim}}\n\n");
+    }
+    let lines: Vec<String> = literal.lines().map(|l| format!("\\texttt{{{}}}", w.escape(l).replace(' ', "~"))).collect();
+    format!("\\begin{{flushleft}}\n{}\n\\end{{flushleft}}\n\n", lines.join("\\\\\n\\mbox{}"))
+}
+
 fn web(url: &str) -> bool {
     !has_scheme(url) || url.starts_with("http:") || url.starts_with("https:") || url.starts_with("mailto:")
 }
@@ -135,7 +191,7 @@ impl Writer {
                     let lang = code.info.split_whitespace().next().map(|l| format!("lang: {}, ", typst_string(l))).unwrap_or_default();
                     out.push_str(&format!("#raw(block: true, {lang}{})\n\n", typst_string(literal)));
                 } else {
-                    out.push_str(&format!("\\begin{{verbatim}}\n{literal}\n\\end{{verbatim}}\n\n"));
+                    out.push_str(&latex_code(self, literal));
                 }
             }
             NodeValue::ThematicBreak => out.push_str(if typst { "#line(length: 100%)\n\n" } else { "\\par\\hrulefill\\par\n\n" }),
@@ -163,19 +219,19 @@ impl Writer {
             NodeValue::SoftBreak => out.push(' '),
             NodeValue::LineBreak => out.push_str(if typst { " \\\n" } else { "\\\\\n" }),
             NodeValue::Code(code) => {
-                out.push_str(&if typst { format!("#raw({})", typst_string(&code.literal)) } else { format!("\\texttt{{{}}}", self.escape(&code.literal)) });
+                out.push_str(&if typst { format!("#raw({});", typst_string(&code.literal)) } else { format!("\\texttt{{{}}}", self.escape(&code.literal)) });
             }
             NodeValue::Emph => {
                 let text = self.inner(node);
-                out.push_str(&if typst { format!("#emph[{text}]") } else { format!("\\emph{{{text}}}") });
+                out.push_str(&if typst { format!("#emph[{text}];") } else { format!("\\emph{{{text}}}") });
             }
             NodeValue::Strong => {
                 let text = self.inner(node);
-                out.push_str(&if typst { format!("#strong[{text}]") } else { format!("\\textbf{{{text}}}") });
+                out.push_str(&if typst { format!("#strong[{text}];") } else { format!("\\textbf{{{text}}}") });
             }
             NodeValue::Strikethrough => {
                 let text = self.inner(node);
-                out.push_str(&if typst { format!("#strike[{text}]") } else { format!("\\sout{{{text}}}") });
+                out.push_str(&if typst { format!("#strike[{text}];") } else { format!("\\sout{{{text}}}") });
             }
             NodeValue::Link(link) => {
                 let text = self.inner(node);
@@ -183,9 +239,9 @@ impl Writer {
                 if !web(&link.url) {
                     out.push_str(&text);
                 } else if typst {
-                    out.push_str(&format!("#link({})[{text}]", typst_string(&link.url)));
+                    out.push_str(&format!("#link({})[{text}];", typst_string(&link.url)));
                 } else {
-                    out.push_str(&format!("\\href{{{}}}{{{text}}}", link.url.replace('%', "\\%").replace('#', "\\#")));
+                    out.push_str(&format!("\\href{{{}}}{{{text}}}", latex_url(&link.url)));
                 }
             }
             NodeValue::Image(link) => {
@@ -193,9 +249,11 @@ impl Writer {
                 // A paper exam holds only the images that are files beside it.
                 out.push_str(&match (typst, has_scheme(&link.url)) {
                     (_, true) if !web(&link.url) => self.escape(&format!("[image: {}]", alt_text(node))),
-                    (true, true) => format!("#link({})[{alt}]", typst_string(&link.url)),
-                    (true, false) => format!("#image({}, width: 80%)", typst_string(&link.url)),
-                    (false, true) => format!("\\url{{{}}}", link.url),
+                    (true, true) => format!("#link({})[{alt}];", typst_string(&link.url)),
+                    // A path that TeX would read as more than a path is not included.
+                    (_, false) if link.url.chars().any(|c| r"\{}%#^~$&".contains(c) || c.is_control()) => self.escape(&format!("[image: {}]", alt_text(node))),
+                    (true, false) => format!("#image({}, width: 80%);", typst_string(&link.url)),
+                    (false, true) => format!("\\url{{{}}}", latex_url(&link.url)),
                     (false, false) => format!("\\includegraphics[width=0.8\\linewidth]{{{}}}", link.url),
                 });
             }
@@ -219,17 +277,19 @@ impl Writer {
             if !s.math {
                 return self.escape(&format!("[[{}]]", s.text));
             }
-            self.math.set(true);
+            self.math.set(self.math.get() || !unsafe_math(&s.text));
             match self.t {
-                Paper::Typst => format!("#mi({})", typst_string(&s.text)),
+                Paper::Typst if unsafe_math(&s.text) => format!("#raw({});", typst_string(&format!("${}$", s.text))),
+                Paper::Typst => format!("#mi({});", typst_string(&s.text)),
+                Paper::Latex if unsafe_math(&s.text) => format!("\\texttt{{{}}}", self.escape(&format!("${}$", s.text))),
                 Paper::Latex => format!("${}$", s.text),
             }
         });
         let blank = Regex::new(&format!("{BLANK_OPEN}([^{BLANK_CLOSE}]*){BLANK_CLOSE}")).expect("pattern");
         blank
             .replace_all(&out, |m: &regex::Captures| match (self.t, m[1].is_empty()) {
-                (Paper::Typst, true) => "#box(width: 3cm, height: 0.9em, stroke: (bottom: 0.5pt))".to_string(),
-                (Paper::Typst, false) => format!("#underline[~{}~]", &m[1]),
+                (Paper::Typst, true) => "#box(width: 3cm, height: 0.9em, stroke: (bottom: 0.5pt));".to_string(),
+                (Paper::Typst, false) => format!("#underline[~{}~];", &m[1]),
                 (Paper::Latex, true) => "\\underline{\\hspace{3cm}}".to_string(),
                 (Paper::Latex, false) => format!("\\underline{{~{}~}}", &m[1]),
             })
@@ -338,7 +398,7 @@ pub fn paper(quiz: &Quiz, t: Paper, solutions: bool) -> Result<Output> {
                         Part::Note { label, text } => {
                             let text = w.md(text);
                             b.push_str(&if typst {
-                                format!("#block(fill: luma(235), inset: 6pt, radius: 3pt, width: 100%)[#strong[{label}.] {text}]\n\n")
+                                format!("#block(fill: luma(235), inset: 6pt, radius: 3pt, width: 100%)[#strong[{label}.]; {text}]\n\n")
                             } else {
                                 format!("\\begin{{quote}}\n\\textbf{{{label}.}} {text}\n\\end{{quote}}\n\n")
                             });

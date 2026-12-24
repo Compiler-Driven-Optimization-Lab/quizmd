@@ -141,6 +141,11 @@ struct Migrator<'a> {
 
 /// Rewrites a 1.x quiz, or question file, in the 2.0 syntax.
 pub fn migrate(src: &str, question_file: bool) -> Result<String> {
+    // A file that is 2.0 already is returned as it is: read as 1.x, its
+    // lines below a question would be taken for the next question's.
+    if crate::v2::is_v2(src, question_file) {
+        return Ok(src.to_string());
+    }
     let text = src.strip_prefix('\u{feff}').unwrap_or(src).replace("\r\n", "\n");
     let quiz = if question_file { parse_questions(&text)? } else { parse(&text)? };
     let lines: Vec<&str> = text.split('\n').collect();

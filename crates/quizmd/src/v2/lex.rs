@@ -177,14 +177,15 @@ static MISS_SPACE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:\d+\.|\*?[A-Za-z]
 pub fn fence_open(line: &str) -> Option<(String, &str)> {
     for c in ['`', '~'] {
         let n = line.len() - line.trim_start_matches(c).len();
-        if n >= 3 {
+        // A line of backticks that holds more backticks is a code span.
+        if n >= 3 && !(c == '`' && line[n..].contains('`')) {
             return Some((c.to_string().repeat(n), line[n..].trim()));
         }
     }
     None
 }
 
-fn fence_closes(line: &str, delim: &str) -> bool {
+pub(crate) fn fence_closes(line: &str, delim: &str) -> bool {
     let c = delim.chars().next().expect("a delimiter");
     let t = line.trim_end();
     t.len() >= delim.len() && t.chars().all(|x| x == c)

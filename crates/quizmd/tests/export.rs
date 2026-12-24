@@ -132,3 +132,156 @@ fn pools() {
     assert_eq!(flat.items.len(), 2);
     assert!(flat.pools.is_empty());
 }
+
+// ---- Regressions found by the review before 2.0 was tagged.
+
+fn load_src(name: &str, src: &str) -> (v2::Loaded, MarkdownRenderer) {
+    let r = MarkdownRenderer::new(valid());
+    (v2::load(name, name, src, &r, &Options::default()), r)
+}
+
+fn quiz_of(src: &str) -> (Quiz, MarkdownRenderer) {
+    let (loaded, r) = load_src("t.quiz.md", src);
+    assert!(loaded.ok(), "{:?}", loaded.diagnostics);
+    (loaded.quiz, r)
+}
+
+/// What `export --to json` writes is what the committed schema describes.
+#[test]
+fn json_validates_against_its_schema() {
+    let schema: serde_json::Value = serde_json::from_str(&export::schema()).unwrap();
+    let committed = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/spec/quiz.schema.json")).unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&committed).unwrap(), schema, "docs/spec/quiz.schema.json is stale: quizmd schema writes it");
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    for name in quizzes() {
+        let (quiz, _) = load(&name);
+        let json: serde_json::Value = serde_json::from_str(&export::json(&quiz).unwrap()).unwrap();
+        let errors: Vec<String> = validator.iter_errors(&json).map(|e| format!("{}: {e}", e.instance_path())).collect();
+        assert!(errors.is_empty(), "{name}: {errors:#?}");
+    }
+}
+
+const HOSTILE: &str = r#"---
+title: T
+---
+
+1.  Code:
+
+    ```
+    \end{verbatim}
+    \input{canary.txt}
+    \begin{verbatim}
+    ```
+
+    Then `a`.at("zz", default: read("canary.txt")) and **b**(y) and $f$(x) and $\input{canary.txt}$.
+    A [link](http://example.com/}{x}\input{canary.txt}\href{http://x) and ![fig](x}\input{canary.txt}\fbox{y) and [js](javascript:alert(3)).
+    <script>alert(1)</script> <img src="x" onerror="alert(2)">
+=   1
+"#;
+
+/// Quiz text does not become code in the formats that have code.
+#[test]
+fn quiz_text_is_not_code() {
+    let (quiz, r) = quiz_of(HOSTILE);
+    let latex = export::paper(&quiz, Paper::Latex, true).unwrap().text;
+    assert!(!latex.contains("\\input{canary.txt}"), "{latex}");
+    assert!(!latex.contains("\\fbox"), "{latex}");
+    let typst = export::paper(&quiz, Paper::Typst, true).unwrap().text;
+    // Every inline call is closed, so the text after it is text.
+    for open in ["#raw(\"a\").", "#strong[b](", "#mi(\"f\")("] {
+        assert!(!typst.contains(open), "{open} in {typst}");
+    }
+    let html = export::html(&quiz, &r, true).unwrap().text;
+    let body = html.split("<body>").nth(1).unwrap();
+    for bad in ["<script", "onerror", "href=\"javascript:"] {
+        assert!(!body.contains(bad), "{bad} in {body}");
+    }
+}
+
+/// A comment is a note to the author wherever it stands.
+#[test]
+fn comments_do_not_reach_students() {
+    let src = "---\ntitle: T\ndescription: Read. <!-- SECRET0 -->\n---\n\n1.  Q\nMatch: a <!-- SECRET1 --> -> b <!-- SECRET2 -->\nMatch: c -> d\nDistractor: e <!-- SECRET3 -->\n\n2.  A\n    ```x``` is code <!-- SECRET4 -->\nAnswer: x <!-- SECRET5 -->\n";
+    let (quiz, r) = quiz_of(src);
+    let file = quizmd::build(quiz.clone(), &r).unwrap();
+    let mut outputs = vec![
+        export::json(&quiz).unwrap(),
+        export::html(&quiz, &r, true).unwrap().text,
+        export::paper(&quiz, Paper::Typst, true).unwrap().text,
+        export::paper(&quiz, Paper::Latex, true).unwrap().text,
+        qti::canvas_yaml(&file).unwrap().0,
+    ];
+    for version in [Version::V1_2, Version::V2_1] {
+        let package = qti::export(&file, version, &qti::Options::default()).unwrap();
+        outputs.extend(package.files.values().map(|b| String::from_utf8_lossy(b).into_owned()));
+    }
+    for out in &outputs {
+        assert!(!out.contains("SECRET"), "{out}");
+    }
+}
+
+/// A format that leaves the pools out counts only what it writes.
+#[test]
+fn totals_without_pools() {
+    let (quiz, r) = load("pools.quiz.md");
+    let file = quizmd::build(quiz, &r).unwrap();
+    let (yaml, _) = qti::canvas_yaml(&file).unwrap();
+    let flat = quizmd::model::File::from_yaml(&yaml).unwrap();
+    assert_eq!(flat.points_possible, flat.items.iter().map(|i| i.points_possible).sum::<f64>());
+    assert_eq!(flat.points_possible, 6.0);
+    let package = qti::export(&file, Version::V1_2, &qti::Options::default()).unwrap();
+    let meta = package.files.iter().find(|(name, _)| name.ends_with("assessment_meta.xml")).map(|(_, b)| String::from_utf8_lossy(b).into_owned()).unwrap();
+    assert_eq!(meta.matches("<points_possible>6</points_possible>").count(), 2, "{meta}");
+}
+
+fn items_21(src: &str) -> String {
+    let (quiz, r) = quiz_of(src);
+    let file = quizmd::build(quiz, &r).unwrap();
+    let package = qti::export(&file, Version::V2_1, &qti::Options::default()).unwrap();
+    package.files.iter().filter(|(name, _)| name.starts_with("items/")).map(|(_, b)| String::from_utf8_lossy(b).into_owned()).collect()
+}
+
+/// QTI 2.1 from a 2.0 quiz scores what was written.
+#[test]
+fn qti21_scores_what_was_written() {
+    // A percent margin is the range it says, below zero too.
+    let xml = items_21("---\ntitle: T\n---\n\n1.  Q\n=   100 +- 50%\n\n2.  Q\n=   -10 +- 10%\n");
+    assert!(!xml.contains("toleranceMode=\"relative\""), "{xml}");
+    for bound in ["<baseValue baseType=\"float\">50</baseValue>", ">150<", ">-11<", ">-9<"] {
+        assert!(xml.contains(bound), "{bound} in {xml}");
+    }
+    // Ten blanks of a tenth each are worth the point when all are right.
+    let xml = items_21("---\ntitle: T\n---\n\n1.  [[a]] [[b]] [[c]] [[d]] [[e]] [[f]] [[g]] [[h]] [[i]] [[j]]\n");
+    assert!(xml.contains("<gt>") && xml.contains("0.95"), "{xml}");
+    // The width of a blank does not tell its answer's length.
+    let xml = items_21("---\ntitle: T\n---\n\n1.  It is [[transmission control protocol]].\n");
+    assert!(xml.contains("expectedLength=\"15\""), "{xml}");
+    // Two dropdowns may hold the same choice, and one named like a variable.
+    let xml = items_21("---\ntitle: T\n---\n\n1.  [[select: *yes | no]] and [[select: yes | *no]] and [[select: *SCORE | RESPONSE_1]]\n");
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let mut ids: Vec<&str> = doc.descendants().filter(|n| n.has_tag_name("inlineChoice")).map(|n| n.attribute("identifier").unwrap()).collect();
+    let n = ids.len();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), n);
+    assert!(!ids.iter().any(|id| *id == "SCORE" || id.starts_with("RESPONSE")), "{ids:?}");
+}
+
+/// Limits that keep a file from breaking the tools that read it.
+#[test]
+fn limits() {
+    let codes = |src: &str| -> Vec<String> { load_src("t.quiz.md", src).0.diagnostics.iter().map(|d| d.code.clone()).collect() };
+    let many = format!("---\ntitle: T\n---\n\n1.  Q\n*a) x\n{}", "b)  y\n".repeat(26));
+    assert!(codes(&many).contains(&"choice-count".to_string()));
+    assert!(codes("---\ntitle: T\n---\n\n1.  Q\nPoints: 1e999\n=   4\n").contains(&"points".to_string()));
+    let deep = format!("---\ntitle: T\n---\n\n1.  Q `x`\nFormula: {}x{}\nVar: x from 1 to 2\n", "(".repeat(5000), ")".repeat(5000));
+    assert!(codes(&deep).contains(&"formula-syntax".to_string()));
+}
+
+/// A span in double backticks stays code where a formula's values are shown.
+#[test]
+fn literal_spans_keep_their_text() {
+    let (quiz, r) = quiz_of("---\ntitle: T\n---\n\n1.  Cost `` `v` `` and `v` and ``v``.\nFormula: v\nVar: v from 7 to 7\nVariants: 1\n");
+    let html = export::html(&quiz, &r, false).unwrap().text;
+    assert!(html.contains("<code>`v`</code> and 7 and <code>v</code>"), "{html}");
+}

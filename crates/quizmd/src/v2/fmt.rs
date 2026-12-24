@@ -3,7 +3,7 @@
 //! their canonical spelling, and aliases their canonical form. Text,
 //! comments and front matter are left as written.
 
-use super::lex::{expand_tabs, Element, Kw, Lexer, Mode, Tok};
+use super::lex::{expand_tabs, fence_closes, fence_open, Element, Kw, Lexer, Mode, Tok};
 use crate::diag::{Diagnostic, Diags};
 
 /// The index of the first line after the front matter, if there is one.
@@ -28,7 +28,7 @@ pub fn format(name: &str, src: &str) -> Result<String, Vec<Diagnostic>> {
     let mut out: Vec<String> = lines[..first].iter().map(|l| l.to_string()).collect();
     let mut cursor = first;
     let mut number = 0;
-    let mut letter = 0u8;
+    let mut letter = 0usize;
     for e in &elements {
         // Lines between elements are blank; one is enough.
         if e.line - 1 > cursor && !out.is_empty() {
@@ -41,7 +41,7 @@ pub fn format(name: &str, src: &str) -> Result<String, Vec<Diagnostic>> {
                 Some(format!("{number}."))
             }
             Tok::Choice { correct, letter: old } => {
-                let l = if letter < 26 { (b'a' + letter) as char } else { *old };
+                let l = if letter < 26 { (b'a' + letter as u8) as char } else { *old };
                 letter += 1;
                 Some(format!("{}{l})", if *correct { "*" } else { "" }))
             }
@@ -88,22 +88,49 @@ fn rewrite(e: &Element, marker: &str, lines: &[&str], out: &mut Vec<String>) {
         _ if mode == Mode::Block => rest.to_string(),
         _ => rest.trim().to_string(),
     };
-    let body = &lines[e.line..e.end];
-    // Continuation lines move with the text column, which keeps their
-    // indentation relative to it, when they can.
-    let mut delta = width as isize - old_column as isize;
-    let mut fenced = false;
-    let mut indents = Vec::new();
-    for l in body {
-        if l.starts_with("```") || l.starts_with("~~~") {
-            fenced = !fenced;
-        } else if !fenced && !l.trim().is_empty() {
-            let ws = &l[..l.len() - l.trim_start().len()];
-            indents.push(if ws.contains('\t') { None } else { Some(ws.len() as isize) });
+    // Which lines of the body are a code block that starts at the margin:
+    // those stay where they are. The rule is the lexer's.
+    let raw = &lines[e.line..e.end];
+    let mut fenced = Vec::with_capacity(raw.len());
+    let mut open: Option<String> = None;
+    for l in raw {
+        match &open {
+            Some(delim) => {
+                fenced.push(true);
+                if fence_closes(l, delim) {
+                    open = None;
+                }
+            }
+            None => match fence_open(l) {
+                Some((delim, _)) => {
+                    fenced.push(true);
+                    open = Some(delim);
+                }
+                None => fenced.push(false),
+            },
         }
     }
-    let movable = indents.iter().all(|i| i.is_some_and(|n| n + delta >= 2));
-    let marker_width = if movable || rest.is_empty() {
+    // Continuation lines move with the text column, which keeps their
+    // indentation relative to it. Tabs in their indentation become
+    // spaces first, so that every line moves by the same amount. A marker
+    // that stands alone on its line has no text column to keep to: its
+    // text stays as written.
+    let mut delta = if rest.is_empty() { 0 } else { width as isize - old_column as isize };
+    let body: Vec<String> = raw
+        .iter()
+        .zip(&fenced)
+        .map(|(l, fenced)| {
+            let text = l.trim_start_matches(is_ws);
+            if *fenced || delta == 0 || text.is_empty() {
+                l.to_string()
+            } else {
+                format!("{}{text}", " ".repeat(expand_tabs(&l[..l.len() - text.len()]).chars().count()))
+            }
+        })
+        .collect();
+    let indent = |l: &str| (l.len() - l.trim_start_matches(' ').len()) as isize;
+    let movable = body.iter().zip(&fenced).all(|(l, fenced)| *fenced || l.trim().is_empty() || indent(l) + delta >= 2);
+    let marker_width = if movable {
         width
     } else {
         delta = 0;
@@ -114,17 +141,13 @@ fn rewrite(e: &Element, marker: &str, lines: &[&str], out: &mut Vec<String>) {
     } else {
         out.push(format!("{marker:<marker_width$}{value}"));
     }
-    let mut fenced = false;
-    for l in body {
-        let fence = l.starts_with("```") || l.starts_with("~~~");
-        if fence {
-            fenced = !fenced;
-        }
-        if fence || fenced || l.trim().is_empty() || delta == 0 {
+    for (l, fenced) in body.iter().zip(&fenced) {
+        if *fenced || l.trim().is_empty() || delta == 0 {
             out.push(l.to_string());
         } else if delta > 0 {
             out.push(format!("{}{l}", " ".repeat(delta as usize)));
         } else {
+            // Movable: every such line has at least -delta spaces.
             out.push(l[(-delta) as usize..].to_string());
         }
     }
@@ -142,5 +165,31 @@ mod tests {
         assert_eq!(got, want);
         assert_eq!(format("t", &got).unwrap(), got);
         assert!(format("t", "1. x\nbad line\n").is_err());
+    }
+
+    /// A marker alone on its line leaves its text where it is, however
+    /// often the file is formatted.
+    #[test]
+    fn marker_alone() {
+        for src in [
+            "---\ntitle: T\n---\n\n1. Q\n*a)        \n  x\nb) y\n",
+            "---\ntitle: T\n---\n\n1.      \n  héllo wörld\n*a) x\nb) y\n",
+            "---\ntitle: T\n---\n\n1.\n  What is 2 + 2?\n=   4\n",
+            "---\ntitle: T\n---\n\n1.  Q\n=   4\nFeedback:\n  multi\n\n      code\n",
+        ] {
+            let once = format("t", src).unwrap();
+            assert_eq!(format("t", &once).unwrap(), once, "{src:?}");
+            for text in ["  x", "  héllo wörld", "  What is 2 + 2?", "  multi\n\n      code"] {
+                assert_eq!(src.contains(text), once.contains(text), "{src:?} lost {text:?}");
+            }
+        }
+    }
+
+    /// A fence line of another kind inside a fenced block does not end it.
+    #[test]
+    fn fence_within_fence() {
+        let src = "---\ntitle: T\n---\n\n1. Q\n~~~\n```\n~~~\n       code7\n*a) x\nb) y\n";
+        let got = format("t", src).unwrap();
+        assert!(got.contains("\n~~~\n```\n~~~\n        code7\n"), "{got}");
     }
 }

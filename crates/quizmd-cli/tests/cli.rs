@@ -122,3 +122,67 @@ fn schema_is_json() {
     let out = quizmd(dir.path(), &["schema"]);
     assert!(serde_json::from_slice::<serde_json::Value>(&out.stdout).is_ok());
 }
+
+#[test]
+fn strict_refuses_anything_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "u.quiz.md", "---\ntitle: T\n---\n\n1.  Upload it.\nUpload: pdf\n");
+    let out = quizmd(dir.path(), &["export", "u.quiz.md", "--to", "qti-2.1", "-o", "u.zip"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(text(&out.stderr).contains("warning[upload-limit-dropped]"));
+    fs::remove_file(dir.path().join("u.zip")).unwrap();
+    let out = quizmd(dir.path(), &["export", "u.quiz.md", "--to", "qti-2.1", "-o", "u.zip", "--strict"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!dir.path().join("u.zip").exists());
+}
+
+#[test]
+fn dash_is_standard_output() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "q.quiz.md", QUIZ);
+    let out = quizmd(dir.path(), &["export", "q.quiz.md", "--to", "json", "-o", "-"]);
+    assert!(serde_json::from_slice::<serde_json::Value>(&out.stdout).is_ok());
+    let out = quizmd(dir.path(), &["export", "q.quiz.md", "--to", "qti-2.1", "-o", "-"]);
+    assert_eq!(&out.stdout[..2], b"PK");
+    assert!(!dir.path().join("-").exists());
+}
+
+#[test]
+fn migrate_leaves_a_2_0_file_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let new = "---\ntitle: T\n---\n\n1.  Which?\nPoints: 2\n*a) L1\nb)  L2\n\n2.  Next?\n*a) x\nb)  y\n";
+    write(dir.path(), "new.quiz.md", new);
+    let out = quizmd(dir.path(), &["migrate", "--write", "new.quiz.md"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(text(&out.stderr).contains("already in the 2.0 syntax"));
+    assert_eq!(fs::read_to_string(dir.path().join("new.quiz.md")).unwrap(), new);
+}
+
+/// An error that only one format meets names the file and exits 1.
+#[test]
+fn export_errors_are_diagnostics() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "s.quiz.md", "---\ntitle: T\n---\n\n1.  Short?\nAnswer: a\nSolution: see [x](file:nope)\n");
+    let out = quizmd(dir.path(), &["export", "s.quiz.md", "--to", "html", "--solutions"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("s.quiz.md: error[export]"), "{}", text(&out.stderr));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_include_does_not_follow_a_link_out_of_the_root() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "outside/o.question.md", "1.  Outside\nAnswer: x\n");
+    write(dir.path(), "root/quizmd.toml", "");
+    write(dir.path(), "root/q.quiz.md", "---\ntitle: T\n---\n\nInclude: bank/link.question.md\n");
+    fs::create_dir_all(dir.path().join("root/bank")).unwrap();
+    std::os::unix::fs::symlink(dir.path().join("outside/o.question.md"), dir.path().join("root/bank/link.question.md")).unwrap();
+    let out = quizmd(dir.path(), &["check", "root/q.quiz.md"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("error[path-outside-root]"), "{}", text(&out.stderr));
+    // A link that stays inside the root is an ordinary file.
+    write(dir.path(), "root/real/r.question.md", "1.  Inside\nAnswer: x\n");
+    fs::remove_file(dir.path().join("root/bank/link.question.md")).unwrap();
+    std::os::unix::fs::symlink(dir.path().join("root/real/r.question.md"), dir.path().join("root/bank/link.question.md")).unwrap();
+    assert_eq!(quizmd(dir.path(), &["check", "root/q.quiz.md"]).status.code(), Some(0));
+}

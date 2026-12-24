@@ -4,12 +4,9 @@
   "description": "A quiz.",
   "type": "object",
   "required": [
-    "description",
     "items",
     "points",
-    "pools",
     "quizmd",
-    "seed",
     "title"
   ],
   "properties": {
@@ -79,9 +76,7 @@
       "description": "A blank. `mode` is exact (any of `answers`, without regard to case), contains, close (within `distance` edits), regex or select.",
       "type": "object",
       "required": [
-        "answers",
-        "mode",
-        "options"
+        "mode"
       ],
       "properties": {
         "answers": {
@@ -130,7 +125,6 @@
       "type": "object",
       "required": [
         "correct",
-        "feedback",
         "text"
       ],
       "properties": {
@@ -306,10 +300,7 @@
         {
           "type": "object",
           "required": [
-            "grader_notes",
-            "spell_check",
-            "type",
-            "word_count"
+            "type"
           ],
           "properties": {
             "grader_notes": {
@@ -352,7 +343,6 @@
         {
           "type": "object",
           "required": [
-            "grader_notes",
             "type",
             "types"
           ],
@@ -386,9 +376,6 @@
           "type": "object",
           "required": [
             "formula",
-            "scientific",
-            "tolerance",
-            "tolerance_type",
             "type",
             "variables",
             "variants"
@@ -429,7 +416,6 @@
         {
           "type": "object",
           "required": [
-            "distractors",
             "pairs",
             "scoring",
             "type"
@@ -468,7 +454,6 @@
           "type": "object",
           "required": [
             "categories",
-            "distractors",
             "type"
           ],
           "properties": {
@@ -501,9 +486,7 @@
         {
           "type": "object",
           "required": [
-            "bottom_label",
             "items",
-            "top_label",
             "type"
           ],
           "properties": {
@@ -562,17 +545,7 @@
         }
       ],
       "required": [
-        "canvas_id",
-        "feedback",
-        "file",
-        "if_correct",
-        "if_incorrect",
-        "key",
-        "line",
-        "solution",
-        "tags",
-        "text",
-        "title"
+        "line"
       ],
       "properties": {
         "canvas_id": {
@@ -639,14 +612,7 @@
       "description": "A numerical answer. `type` is exact, margin, range or precision.",
       "type": "object",
       "required": [
-        "digits",
-        "digits_type",
-        "margin",
-        "margin_type",
-        "max",
-        "min",
-        "type",
-        "value"
+        "type"
       ],
       "properties": {
         "digits": {

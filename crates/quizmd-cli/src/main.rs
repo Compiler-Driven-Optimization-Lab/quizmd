@@ -81,7 +81,7 @@ the QTI formats.")]
         /// The file to write; required for the QTI formats, otherwise standard output
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
-        /// Fail, writing nothing, if anything has to be left out
+        /// Fail, writing nothing, if anything has to be left out or approximated
         #[arg(long)]
         strict: bool,
         /// With html, typst and latex: show the answers, feedback and solutions
@@ -181,6 +181,8 @@ fn read(path: &Path) -> Run<String> {
 
 fn write(output: Option<&Path>, data: &[u8]) -> Run<()> {
     match output {
+        // "-" is standard output, as it is for most commands.
+        Some(path) if path == Path::new("-") => Ok(std::io::stdout().write_all(data)?),
         Some(path) => fs::write(path, data).map_err(|e| Fatal(format!("{}: {e}", path.display()))),
         None => Ok(std::io::stdout().write_all(data)?),
     }
@@ -323,13 +325,14 @@ fn export_quiz(quiz: &Path, to: Target, output: Option<&Path>, strict: bool, sol
                 }
             };
             common.report(&warnings(&package.diagnostics), false);
-            let omitted = package.omitted().count();
-            if strict && omitted > 0 {
-                refuse(omitted);
+            // --strict: anything left out or approximated, not only a question.
+            if strict && !package.diagnostics.is_empty() {
+                refuse(package.diagnostics.len());
                 return Ok(false);
             }
-            let out = fs::File::create(output).map_err(|e| Fatal(format!("{}: {e}", output.display())))?;
-            package.zip(out).map_err(|e| Fatal(format!("{}: {e}", output.display())))?;
+            let mut zip = std::io::Cursor::new(Vec::new());
+            package.zip(&mut zip).map_err(|e| Fatal(format!("{}: {e}", output.display())))?;
+            write(Some(output), zip.get_ref())?;
         }
         Target::CanvasYaml => {
             let (yaml, left_out) = qti::canvas_yaml(&file)?;
@@ -345,10 +348,19 @@ fn export_quiz(quiz: &Path, to: Target, output: Option<&Path>, strict: bool, sol
                 return Err(Fatal(format!("--to {} needs a quiz in the 2.0 syntax; quizmd migrate rewrites a 1.x file", to.name())));
             };
             let out = match to {
-                Target::Json => export::Output { text: export::json(&parsed)?, omitted: Vec::new() },
-                Target::Html => export::html(&parsed, &place.renderer, solutions)?,
-                Target::Typst => export::paper(&parsed, export::Paper::Typst, solutions)?,
-                _ => export::paper(&parsed, export::Paper::Latex, solutions)?,
+                Target::Json => export::json(&parsed).map(|text| export::Output { text, omitted: Vec::new() }),
+                Target::Html => export::html(&parsed, &place.renderer, solutions),
+                Target::Typst => export::paper(&parsed, export::Paper::Typst, solutions),
+                _ => export::paper(&parsed, export::Paper::Latex, solutions),
+            };
+            // A mistake in the quiz that only this format meets is still
+            // a mistake in the quiz: exit 1, with the file named.
+            let out = match out {
+                Ok(out) => out,
+                Err(e) => {
+                    common.report(&[diagnostic(quiz, Severity::Error, "export", e.to_string())], false);
+                    return Ok(false);
+                }
             };
             let left_out: Vec<Diagnostic> = out.omitted.iter().map(|m| diagnostic(quiz, Severity::Warning, "unsupported-question-type", m.clone())).collect();
             common.report(&left_out, false);
@@ -442,7 +454,15 @@ fn run(cli: Cli) -> Run<bool> {
             let mut ok = true;
             for file in &paths {
                 let name = file.display().to_string();
-                match quizmd::migrate::migrate(&read(file)?, quizmd::is_question_file(&name)) {
+                let src = read(file)?;
+                if quizmd::v2::is_v2(&src, quizmd::is_question_file(&name)) {
+                    eprintln!("{name}: already in the 2.0 syntax, left as it is");
+                    if !in_place {
+                        write(None, src.as_bytes())?;
+                    }
+                    continue;
+                }
+                match quizmd::migrate::migrate(&src, quizmd::is_question_file(&name)) {
                     Ok(migrated) if in_place => {
                         write(Some(file), migrated.as_bytes())?;
                         eprintln!("{name}: migrated");
@@ -464,7 +484,16 @@ fn run(cli: Cli) -> Run<bool> {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    let cli = Cli::parse();
+    // Markdown is parsed by recursion, and text nested thousands deep is
+    // still text: give it room, so that it is slow before it is fatal.
+    let worker = std::thread::Builder::new().stack_size(512 << 20).spawn(move || run(cli));
+    let result = match worker.map(|w| w.join()) {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => return ExitCode::from(101),
+        Err(e) => Err(Fatal(format!("cannot start: {e}"))),
+    };
+    match result {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
         Err(Fatal(e)) => {
