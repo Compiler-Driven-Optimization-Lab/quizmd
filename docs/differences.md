@@ -133,3 +133,26 @@ around it:
 3. **A true/false question is its own type in the parsed quiz**
    (`QuestionType::TrueFalse`) where it was a multiple-choice question
    with the choices True and False. What is compiled from it is unchanged.
+
+## QTI 2.1 from a 2.0 quiz
+
+For a 1.x quiz, quizmd writes QTI 2.1 as the reference does, byte for
+byte, and that includes four things the reference gets wrong. A 2.0 quiz
+has no reference to match, so there they are right. Each is a defect of
+canvas-sync as well (`internal/qti/qti.go`):
+
+1. **A percent margin.** The reference writes `<equal
+   toleranceMode="relative">` with the student's response first. QTI
+   measures a relative tolerance from the first operand, so `100 +- 50%`
+   accepts 66.7 to 200, and a negative answer accepts nothing. A 2.0 quiz
+   states the two bounds (`gte` and `lte`), and a formula's tolerance is
+   measured from the answer.
+2. **Blank shares.** Each blank adds its share of the points, and ten
+   shares of 0.1 sum to 0.9999999999999999, which is not full marks. A 2.0
+   quiz sets the score to the points when every blank is right.
+3. **A blank's width.** `expectedLength` is the answer's length, or the
+   length of its pattern, which a student sees as the width of the box. A
+   2.0 quiz writes 15 for every blank.
+4. **Dropdown identifiers.** Two dropdowns with the same choice share an
+   identifier, and a choice may be named like an item variable (`SCORE`).
+   A 2.0 quiz prefixes each with its blank (`b1-yes`).

@@ -39,7 +39,10 @@ that holds a `quizmd.toml`; without one it is the file's own directory.
 
 **Paths** in `Include:` lines and in links and images are relative to the
 file they are written in. A leading `/` means the root. A path that leaves
-the root is an error (`path-outside-root`).
+the root is an error (`path-outside-root`). So is an included file that
+is a link to a file outside the root: what a path names is what counts,
+not how it is spelled. An included file that is not UTF-8 is an error
+(`include-not-utf8`).
 
 ## 3. Front matter
 
@@ -159,7 +162,7 @@ Points: goes below the question line").
 | Keyword | Value | Questions |
 |---|---|---|
 | `Title:` | text | all |
-| `Points:` | a number, 0 or more; `2 pts` and `2 points` are read as `2` | all but pool members |
+| `Points:` | a number from 0 to 1000000; `2 pts` and `2 points` are read as `2` | all but pool members |
 | `Key:` | a slug: lower-case letters, digits, `-`; unique in the compiled quiz | all |
 | `Tags:` | comma-separated | all |
 | `Canvas id:` | the Canvas item this question is | all |
@@ -221,8 +224,9 @@ c)  DRAM
 General feedback: Think about latency.
 ```
 
-Two or more choices, exactly one marked `*` (`choice-count`,
-`correct-count`). The letters are not used.
+Two or more choices and at most 26, one for each letter, in any question
+with choices; exactly one marked `*` (`choice-count`, `correct-count`).
+The letters are not used.
 
 **Partial credit.** A `Credit:` line directly after a choice gives that
 choice's worth: `Credit: 50%` (of the question's points, 0 to 100) or
@@ -476,7 +480,10 @@ A line starting with `<!--` begins a comment, which runs to the first
 ignored. One that is never closed is an error (`comment-unclosed`).
 
 An HTML comment inside text is removed before export, so that notes do
-not reach students. `keep_html_comments: true` keeps them.
+not reach students: in the text of a question, a choice or feedback, in
+the value of a keyword line (`Match:`, `Answer:`, `Title:` and the
+others), and in the `description` of the front matter.
+`keep_html_comments: true` keeps them.
 
 ## 11. Canvas items
 
@@ -558,10 +565,29 @@ sentence that says how many each student gets. Math stays LaTeX: the HTML
 page loads MathJax for it and the Typst source imports the `mitex` package
 when a quiz has any. Images are referred to by their path, as written.
 
+**Quiz text is text in every target.** A quiz may come from someone else,
+and so may a question file it includes, so no target lets its text act:
+
+- The HTML page keeps the HTML a quiz holds only as far as it shows
+  text. Scripts, event handlers and links other than `http`, `https` and
+  `mailto` are removed, and MathJax runs with its `safe` extension.
+- In Typst and LaTeX, the text of a quiz, the code it quotes and the
+  addresses of its links are written so that they are read as text. An
+  image whose path holds a character that is markup there is shown as
+  `[image: alt]`.
+- Math is LaTeX, and LaTeX is a programming language. Math that uses a
+  command to read or write files, to define commands or to run programs
+  (`\input`, `\write`, `\def`, `\csname` and their like) is shown as its
+  source in the paper targets. That stops the plain cases; it does not
+  make TeX a sandbox, so compile LaTeX from a quiz you do not trust
+  without `-shell-escape`, which is TeX's default.
+
 **What a target cannot hold.** Each exporter writes only constructs it is
 known to hold. Anything else is left out and reported as a warning with
 the item, the construct and the target; the rest is written. `--strict`
-makes any such omission fail the export with nothing written.
+makes any such warning, an omission or an approximation, fail the export
+with nothing written. The total a target states is the total of what it
+writes: a target that leaves pools out does not count them.
 
 | Construct | qti-1.2 | qti-2.1 | html, typst, latex |
 |---|---|---|---|
@@ -592,7 +618,8 @@ the rest.
 ## 17. Migration from 1.x
 
 `quizmd migrate FILE` prints the 2.0 form of a 1.x file; `--write`
-replaces the file. It keeps comments and blank lines.
+replaces the file. It keeps comments and blank lines. A file that is
+already 2.0 is left as it is, and said to be.
 
 | 1.x | 2.0 |
 |---|---|

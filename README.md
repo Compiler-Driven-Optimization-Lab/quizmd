@@ -102,7 +102,8 @@ is written, and each thing left out or approximated is a warning.
 caches.quiz.md: warning[pool-unsupported]: pool "Cache arithmetic": left out the pool and its 4 question(s): pools are not yet verified for Canvas QTI 1.2
 ```
 
-`--strict` makes an omission a failure, with nothing written. The codes:
+`--strict` makes any of these warnings a failure, with nothing written.
+The codes:
 
 | Code | Meaning | What is written |
 |---|---|---|
@@ -114,7 +115,7 @@ caches.quiz.md: warning[pool-unsupported]: pool "Cache arithmetic": left out the
 | `regex-unsupported` | (2.1) a regular expression XML Schema patterns cannot express | leaves the blank for a grader |
 | `html-dropped` | an HTML element QTI cannot hold, such as an `<iframe>` | lacks the element |
 
-`--strict` refuses the first three, the ones that leave a question out.
+`-o -` writes to standard output, a package included.
 
 ## The library
 
