@@ -30,7 +30,7 @@ sha256sum --check --ignore-missing SHA256SUMS
 ```
 
 ```bash
-tar xzf quizmd-2.0.0-x86_64-unknown-linux-musl.tar.gz
+tar xzf quizmd-2.1.0-x86_64-unknown-linux-musl.tar.gz
 ```
 
 Then move `quizmd` to a directory on your `PATH`.

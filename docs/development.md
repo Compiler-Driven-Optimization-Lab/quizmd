@@ -118,11 +118,11 @@ full: `quizmd-2.0.0`, `quizmd-2.1.0-rc.1`. Nothing shorter is accepted.
 3. Commit, tag, and push the tag:
 
    ```bash
-   git tag quizmd-2.0.0
+   git tag quizmd-2.1.0
    ```
 
    ```bash
-   git push origin quizmd-2.0.0
+   git push origin quizmd-2.1.0
    ```
 
 `.github/workflows/release.yml` then:

@@ -49,7 +49,7 @@ Each release has the extension as `quizmd-vscode-VERSION.vsix`. Install
 it from the Extensions view (the `...` menu, then "Install from VSIX"), or:
 
 ```bash
-code --install-extension quizmd-vscode-2.0.0.vsix
+code --install-extension quizmd-vscode-2.1.0.vsix
 ```
 
 To build it from a checkout, with Node.js:
