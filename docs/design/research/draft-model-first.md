@@ -2,7 +2,7 @@
 
 # quizmd 2.0 format specification (draft, model-first)
 
-Status: draft for owner review. Sources read: `/home/stormblessed/Code/Compilers/quiztext/docs/format.md`, the fixtures under `/home/stormblessed/Code/Compilers/quiztext/tests/fixtures/`, and the marker table in `/home/stormblessed/Code/Compilers/quiztext/crates/quiztext/src/parse.rs`. I did not use the web in this pass: every statement about another tool (text2qti, Canvas, Moodle, QTI, gray-matter) rests on the audited research handed to me or on memory, and is marked "unverified" where it matters.
+Status: draft for owner review. Sources read: `docs/format.md`, the fixtures under `tests/fixtures/`, and the marker table in `crates/quiztext/src/parse.rs`. I did not use the web in this pass: every statement about another tool (text2qti, Canvas, Moodle, QTI, gray-matter) rests on the audited research handed to me or on memory, and is marked "unverified" where it matters.
 
 ## 0. Design rules (normative)
 

@@ -38,7 +38,8 @@ LF. A tab advances to the next multiple of 4 columns.
 
 **The root directory** is the nearest directory, from the file upward,
 that holds a `quizmd.toml`; without one it is the file's own directory.
-`-C DIR` overrides both.
+`-C DIR` overrides both: the root is `DIR`, and the project file is
+`DIR/quizmd.toml` or none.
 
 **Paths** in `Include:` lines and in links and images are relative to the
 file they are written in. A leading `/` means the root. A path that leaves
@@ -543,7 +544,7 @@ diagram = "/courses/1/files/9/preview"
 style = "exam"
 
 [export.fields]
-course = "CMPUT 229"
+course = "CS 229"
 term = "Winter 2027"
 
 [export.html]
@@ -573,8 +574,8 @@ A diagnostic has a code (the names in this document), a severity
 file are reported in one run; after an error the parser resumes at the
 next question line. A file that parses is then compiled, and that goes on
 past a mistake too: every setting of the front matter and every text of
-every question that cannot be compiled is reported (`link` for a link or
-image that does not resolve, `blank-misplaced`, `distractor-is-answer`,
+every question that cannot be compiled is reported, at the line of its
+question (`link` for a `file:` or `page:` link that has no address, `blank-misplaced`, `distractor-is-answer`,
 `formula-no-value`, `template`, `front-matter`). `--message-format json` prints one JSON object per
 line with those fields.
 
@@ -624,10 +625,14 @@ listed in alphabetical order, so that the order written gives nothing
 away; the members of a pool are all shown, between two rules and under a
 sentence that says how many each student gets. Math stays LaTeX: the HTML
 page loads MathJax for it and the Typst source imports the `mitex` package
-when a quiz has any. Images are referred to by their path, as written.
+when a quiz has any. An image that is a file is referred to by its path
+from the quiz's own directory, whichever file it is written in.
 
-**Quiz text is text in every target.** A quiz may come from someone else,
-and so may a question file it includes, so no target lets its text act:
+**Quiz text is text in what quizmd itself shows.** A quiz may come from
+someone else, and so may a question file it includes, so the targets that
+are read directly, `html`, `typst` and `latex`, do not let its text act.
+The QTI targets and `canvas-yaml` carry a quiz's HTML to the system that
+imports it, which decides what it shows: they are not sanitised.
 
 - The HTML page keeps the HTML a quiz holds only as far as it shows
   text. Scripts, event handlers and links other than `http`, `https` and
@@ -659,7 +664,7 @@ its answers and keeps its prompts in order), in `canvas-yaml` and in
 `one_question_at_a_time: true` is `submissionMode="individual"`.
 
 **Identifiers.** In the QTI targets a question with a `Key:` is named by
-its key, and so are its choices: it stays the same item when questions
+its key, and its choices are named from it: it stays the same item when questions
 are added, removed or moved around it, and when its text is reworded. A
 question without one is named by its place in the quiz.
 
@@ -669,7 +674,7 @@ question without one is named by its place in the quiz.
 | text region | yes | yes | yes |
 | pool | no | yes | all members, marked |
 | `canvas-item` | no (hot spot) | no | no |
-| upload type and count limits | dropped | dropped | shown |
+| upload type and count limits | dropped | dropped | the types are shown |
 | blank within an edit distance | yes | as an exact match | shown |
 | blank by regular expression | yes | if XML Schema can express it | shown |
 

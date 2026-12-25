@@ -1,6 +1,15 @@
+quizmd = "2.0"
+
 [vars]
 term = "Winter 2027"
 due = "2027-02-12T23:59:00-07:00"
 
 [canvas]
 course_id = "1234"
+
+[export]
+style = "exam"
+
+[export.fields]
+course = "CS 229"
+term = "Winter 2027"

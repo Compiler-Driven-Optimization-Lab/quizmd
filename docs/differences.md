@@ -156,3 +156,17 @@ canvas-sync as well (`internal/qti/qti.go`):
 4. **Dropdown identifiers.** Two dropdowns with the same choice share an
    identifier, and a choice may be named like an item variable (`SCORE`).
    A 2.0 quiz prefixes each with its blank (`b1-yes`).
+
+Three more things a 2.0 quiz says in QTI 2.1 that the reference leaves
+unsaid. These are settings it drops, not scores it gets wrong:
+
+5. **Shuffle.** The reference writes `shuffle="false"` on every matching
+   question and every dropdown. A 2.0 quiz writes what the question says,
+   and fixes a matching question's prompts in place so that only the
+   answers move.
+6. **Navigation.** The reference writes every quiz as `nonlinear` and
+   `simultaneous`. A 2.0 quiz with `allow_backtracking: false` is
+   `linear`, and one with `one_question_at_a_time: true` is `individual`.
+7. **Item identifiers.** The reference names items by position
+   (`item-3`). A 2.0 question with a `Key:` is named by it (`q-amat`), in
+   QTI 1.2 too, so that it is the same item after questions move.

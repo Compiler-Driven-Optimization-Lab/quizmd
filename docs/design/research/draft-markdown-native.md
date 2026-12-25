@@ -2,7 +2,7 @@
 
 # quizmd 2.0 format specification (draft, Markdown-native)
 
-Status: draft for owner review. Sources: `/home/stormblessed/Code/Compilers/quiztext/docs/format.md`, the fixtures in `/home/stormblessed/Code/Compilers/quiztext/tests/fixtures/`, and the audited research supplied with the task. I made no web requests while drafting, so every statement about another tool rests on that research or on memory. Nothing here has been run through a Markdown renderer or formatter; rendering claims are reasoned from CommonMark rules.
+Status: draft for owner review. Sources: `docs/format.md`, the fixtures in `tests/fixtures/`, and the audited research supplied with the task. I made no web requests while drafting, so every statement about another tool rests on that research or on memory. Nothing here has been run through a Markdown renderer or formatter; rendering claims are reasoned from CommonMark rules.
 
 ## 1. Design rules
 
