@@ -1,9 +1,13 @@
 [package]
 name = "quizmd"
-description = "Parse text2qti-style text quizzes and export them as QTI 1.2 or IMS QTI 2.1"
+description = "Quizzes written as text: the quizmd format, its checker and its exporters (QTI, HTML, Typst, LaTeX, JSON)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories = ["text-processing", "parser-implementations"]
+readme = "../../README.md"
 
 [dependencies]
 comrak = { version = "0.40", default-features = false }
@@ -18,7 +22,7 @@ toml = "0.8"
 schemars = "0.8"
 sha2 = "0.10"
 url = "2"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile = "3"

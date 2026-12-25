@@ -56,12 +56,12 @@ fn every_example_exports() {
         assert_eq!(json["quizmd"], 2, "{name}");
         assert_eq!(json["items"].as_array().unwrap().len(), quiz.questions.len(), "{name}");
         for solutions in [false, true] {
-            let html = export::html(&quiz, &r, solutions).unwrap();
+            let html = export::html(&quiz, &r, &look(solutions)).unwrap();
             assert!(html.text.starts_with("<!DOCTYPE html>") && html.omitted.is_empty(), "{name}");
             assert!(!html.text.contains('\u{e000}') && !html.text.contains("QZXSPAN"), "{name}");
-            let typst = export::paper(&quiz, Paper::Typst, solutions).unwrap().text;
+            let typst = export::paper(&quiz, Paper::Typst, &look(solutions)).unwrap().text;
             assert!(balanced(&typst, &[('[', ']'), ('(', ')')], true), "{name}: typst\n{typst}");
-            let latex = export::paper(&quiz, Paper::Latex, solutions).unwrap().text;
+            let latex = export::paper(&quiz, Paper::Latex, &look(solutions)).unwrap().text;
             // verbatim blocks hold code as written, braces and all.
             let outside: String = latex.split("\\begin{verbatim}").map(|part| part.split_once("\\end{verbatim}").map(|p| p.1).unwrap_or(part)).collect();
             assert!(balanced(&outside, &[('{', '}')], false), "{name}: latex\n{latex}");
@@ -76,17 +76,20 @@ fn every_example_exports() {
 #[test]
 fn solutions_show_answers_only_when_asked() {
     let (quiz, r) = load("types.quiz.md");
-    let plain = export::html(&quiz, &r, false).unwrap().text;
-    let key = export::html(&quiz, &r, true).unwrap().text;
+    let plain = export::html(&quiz, &r, &look(false)).unwrap().text;
+    let key = export::html(&quiz, &r, &look(true)).unwrap().text;
     for secret in ["Right, L1 is per core.", "Look for the dirty bit", "sixty-four", "A write-back cache defers"] {
         assert!(!plain.contains(secret), "{secret} is shown to students");
         assert!(key.contains(secret), "{secret} is missing from the answer key");
     }
     assert!(plain.contains("<span class=\"blank\"></span>"));
-    let latex = export::paper(&quiz, Paper::Latex, false).unwrap().text;
-    assert!(!latex.contains("\\bullet") && !latex.contains("blacksquare") && !latex.contains("Look for the dirty bit"));
-    let typst = export::paper(&quiz, Paper::Typst, false).unwrap().text;
-    assert!(!typst.contains("fill: black") && !typst.contains("Look for the dirty bit"));
+    let latex = export::paper(&quiz, Paper::Latex, &look(false)).unwrap().text;
+    assert!(!latex.contains("\\quizradiocorrect{") && !latex.contains("\\quizboxcorrect{") && !latex.contains("Look for the dirty bit"));
+    let latex_key = export::paper(&quiz, Paper::Latex, &look(true)).unwrap().text;
+    assert!(latex_key.contains("\\quizradiocorrect{") && latex_key.contains("\\quizboxcorrect{"));
+    let typst = export::paper(&quiz, Paper::Typst, &look(false)).unwrap().text;
+    assert!(!typst.contains("(true, \"") && !typst.contains("Look for the dirty bit"));
+    assert!(export::paper(&quiz, Paper::Typst, &look(true)).unwrap().text.contains("(true, \""));
 }
 
 #[test]
@@ -119,7 +122,7 @@ fn pools() {
     assert_eq!((select(&sections[1]).as_deref(), members(&sections[1])), (Some("1"), 2));
     let root = doc.descendants().find(|n| n.attribute("identifier") == Some("section-1")).unwrap();
     let order: Vec<&str> = root.children().filter(|c| c.is_element() && !c.has_tag_name("rubricBlock")).map(|c| c.attribute("identifier").unwrap()).collect();
-    assert_eq!(order, ["item-1", "pool-1", "pool-2", "item-8"]);
+    assert_eq!(order, ["q-page-bits", "pool-1", "pool-2", "item-8"]);
 
     // Canvas QTI 1.2 and the Canvas API: left out, and said so.
     let package = qti::export(&file, Version::V1_2, &qti::Options::default()).unwrap();
@@ -131,6 +134,10 @@ fn pools() {
     let flat = quizmd::model::File::from_yaml(&yaml).unwrap();
     assert_eq!(flat.items.len(), 2);
     assert!(flat.pools.is_empty());
+}
+
+fn look(solutions: bool) -> export::Options {
+    export::Options { solutions, ..Default::default() }
 }
 
 // ---- Regressions found by the review before 2.0 was tagged.
@@ -183,16 +190,16 @@ title: T
 #[test]
 fn quiz_text_is_not_code() {
     let (quiz, r) = quiz_of(HOSTILE);
-    let latex = export::paper(&quiz, Paper::Latex, true).unwrap().text;
+    let latex = export::paper(&quiz, Paper::Latex, &look(true)).unwrap().text;
     assert!(!latex.contains("\\input{canary.txt}"), "{latex}");
     assert!(!latex.contains("\\fbox"), "{latex}");
-    let typst = export::paper(&quiz, Paper::Typst, true).unwrap().text;
+    let typst = export::paper(&quiz, Paper::Typst, &look(true)).unwrap().text;
     // Every inline call is closed, so the text after it is text.
     for open in ["#raw(\"a\").", "#strong[b](", "#mi(\"f\")("] {
         assert!(!typst.contains(open), "{open} in {typst}");
     }
-    let html = export::html(&quiz, &r, true).unwrap().text;
-    let body = html.split("<body>").nth(1).unwrap();
+    let html = export::html(&quiz, &r, &look(true)).unwrap().text;
+    let body = html.split("<body").nth(1).unwrap();
     for bad in ["<script", "onerror", "href=\"javascript:"] {
         assert!(!body.contains(bad), "{bad} in {body}");
     }
@@ -206,9 +213,9 @@ fn comments_do_not_reach_students() {
     let file = quizmd::build(quiz.clone(), &r).unwrap();
     let mut outputs = vec![
         export::json(&quiz).unwrap(),
-        export::html(&quiz, &r, true).unwrap().text,
-        export::paper(&quiz, Paper::Typst, true).unwrap().text,
-        export::paper(&quiz, Paper::Latex, true).unwrap().text,
+        export::html(&quiz, &r, &look(true)).unwrap().text,
+        export::paper(&quiz, Paper::Typst, &look(true)).unwrap().text,
+        export::paper(&quiz, Paper::Latex, &look(true)).unwrap().text,
         qti::canvas_yaml(&file).unwrap().0,
     ];
     for version in [Version::V1_2, Version::V2_1] {
@@ -282,6 +289,133 @@ fn limits() {
 #[test]
 fn literal_spans_keep_their_text() {
     let (quiz, r) = quiz_of("---\ntitle: T\n---\n\n1.  Cost `` `v` `` and `v` and ``v``.\nFormula: v\nVar: v from 7 to 7\nVariants: 1\n");
-    let html = export::html(&quiz, &r, false).unwrap().text;
+    let html = export::html(&quiz, &r, &look(false)).unwrap().text;
     assert!(html.contains("<code>`v`</code> and 7 and <code>v</code>"), "{html}");
+}
+
+// ---- Presentation.
+
+const SHUFFLED: &str = "---\ntitle: T\nshuffle_answers: true\n---\n\n1.  Pick.\n*a) one\nb)  two\nc)  three\nd)  four\ne)  five\nf)  six\n\n2.  Fixed.\nShuffle: false\n*a) first\nb)  second\nc)  third\n\n3.  It is [[select: *alpha | beta | gamma | delta | epsilon]].\n";
+
+/// A seed shuffles what the quiz shuffles, the same way each time and in
+/// the answer key, and leaves the rest as written.
+#[test]
+fn a_seed_shuffles_what_the_quiz_shuffles() {
+    let (quiz, _) = quiz_of(SHUFFLED);
+    let order = |seed: Option<u64>, solutions: bool| -> Vec<usize> {
+        let text = export::paper(&quiz, Paper::Typst, &export::Options { seed, solutions, ..Default::default() }).unwrap().text;
+        ["one", "two", "three", "four", "five", "six", "first", "second", "third"].iter().map(|w| text.find(&format!("[{w}]")).unwrap_or_else(|| panic!("{w} in {text}"))).collect()
+    };
+    let sorted = |v: &[usize]| v.windows(2).all(|w| w[0] < w[1]);
+    assert!(sorted(&order(None, false)));
+    let seven = order(Some(7), false);
+    assert!(!sorted(&seven[..6]), "{seven:?}");
+    assert!(sorted(&seven[6..]), "Shuffle: false keeps its order");
+    assert_eq!(seven, order(Some(7), false));
+    assert_ne!(seven[..6], order(Some(8), false)[..6]);
+    // The key marks the same choice in the same place.
+    let key = export::paper(&quiz, Paper::Typst, &export::Options { seed: Some(7), solutions: true, ..Default::default() }).unwrap().text;
+    assert!(key.contains("(true, ") && key.contains("[one]"));
+    let at = |text: &str, word: &str| text[..text.find(word).unwrap()].matches("\n  (").count();
+    let paper = export::paper(&quiz, Paper::Typst, &export::Options { seed: Some(7), ..Default::default() }).unwrap().text;
+    assert_eq!(at(&key, "[one]"), at(&paper, "[one]"));
+    assert!(paper.contains("\"version\": \"7\""));
+}
+
+/// Each style and each format writes, and a template of one's own takes
+/// the place of the built-in one.
+#[test]
+fn styles_and_templates() {
+    let (quiz, r) = quiz_of(SHUFFLED);
+    let fields = std::collections::BTreeMap::from([("course".to_string(), "CS <101> & {co}".to_string())]);
+    for style in [export::Style::Plain, export::Style::Exam, export::Style::Compact] {
+        let opts = export::Options { style, fields: fields.clone(), ..Default::default() };
+        let html = export::html(&quiz, &r, &opts).unwrap().text;
+        assert!(html.contains(&format!("class=\"quiz style-{}\"", style.name())), "{html}");
+        assert!(html.contains("CS &lt;101&gt; &amp; {co}"));
+        assert!(!html.contains("{{"), "{html}");
+        let typst = export::paper(&quiz, Paper::Typst, &opts).unwrap().text;
+        assert!(typst.contains(&format!("style: {}", style.name())) && typst.contains("\"course\": \"CS <101> & {co}\""));
+        let latex = export::paper(&quiz, Paper::Latex, &opts).unwrap().text;
+        assert!(latex.contains(&format!("style: {}", style.name())) && latex.contains("\\@namedef{quizfield@course}{CS \\textless{}101\\textgreater{} \\& \\{co\\}}"), "{latex}");
+    }
+    let own = export::Options { template: Some("<html><b>{{ title }}</b>{{field.course}}|{{body}}</html>".into()), fields, ..Default::default() };
+    let html = export::html(&quiz, &r, &own).unwrap().text;
+    assert!(html.starts_with("<html><b>T</b>CS &lt;101&gt; &amp; {co}|<section"), "{html}");
+    let bad = export::Options { template: Some("{{nope}}".into()), ..Default::default() };
+    assert!(export::html(&quiz, &r, &bad).unwrap_err().message.contains("nope"));
+    let own = export::Options { template: Some("#let quiz-header(title: [], total: []) = [MINE]".into()), ..Default::default() };
+    assert!(export::paper(&quiz, Paper::Typst, &own).unwrap().text.contains("= [MINE]\n\n// The quiz."));
+    // A stylesheet is added, and cannot end the element it is in.
+    let css = export::Options { css: Some("h1 { color: red } </style><script>x</script>".into()), ..Default::default() };
+    let html = export::html(&quiz, &r, &css).unwrap().text;
+    assert!(html.contains("h1 { color: red }") && !html.contains("</style><script>"));
+}
+
+// ---- Settings that every target carries.
+
+fn package_21(src: &str) -> std::collections::BTreeMap<String, String> {
+    let (quiz, r) = quiz_of(src);
+    let file = quizmd::build(quiz, &r).unwrap();
+    qti::export(&file, Version::V2_1, &qti::Options::default()).unwrap().files.into_iter().map(|(n, b)| (n, String::from_utf8_lossy(&b).into_owned())).collect()
+}
+
+const MATCHING: &str = "1.  Pair them.\nMatch: a -> 1\nMatch: b -> 2\n\n2.  It is [[select: *x | y]].\n";
+
+/// QTI 2.1 carries a matching question's and a dropdown's shuffle, and
+/// how the quiz is walked through.
+#[test]
+fn qti21_carries_shuffle_and_navigation() {
+    let on = package_21(&format!("---\ntitle: T\nshuffle_answers: true\none_question_at_a_time: true\nallow_backtracking: false\n---\n\n{MATCHING}"));
+    let items: String = on.iter().filter(|(n, _)| n.starts_with("items/")).map(|(_, x)| x.as_str()).collect();
+    assert!(items.contains("<matchInteraction responseIdentifier=\"RESPONSE\" shuffle=\"true\""), "{items}");
+    // The prompts stay where they were written; the answers move.
+    assert_eq!(items.matches("fixed=\"true\"").count(), 2, "{items}");
+    assert!(items.contains("<inlineChoiceInteraction responseIdentifier=\"RESPONSE_1\" shuffle=\"true\""), "{items}");
+    assert!(on["assessment.xml"].contains("navigationMode=\"linear\" submissionMode=\"individual\""), "{}", on["assessment.xml"]);
+    let off = package_21(&format!("---\ntitle: T\n---\n\n{MATCHING}"));
+    let items: String = off.iter().filter(|(n, _)| n.starts_with("items/")).map(|(_, x)| x.as_str()).collect();
+    assert!(items.contains("<matchInteraction responseIdentifier=\"RESPONSE\" shuffle=\"false\"") && !items.contains("fixed="));
+    assert!(items.contains("<inlineChoiceInteraction responseIdentifier=\"RESPONSE_1\" shuffle=\"false\""));
+    assert!(off["assessment.xml"].contains("navigationMode=\"nonlinear\" submissionMode=\"simultaneous\""));
+}
+
+/// Every other target says the same of the same quiz.
+#[test]
+fn every_target_carries_shuffle() {
+    let src = format!("---\ntitle: T\nshuffle_answers: true\n---\n\n{MATCHING}\n3.  Pick.\nShuffle: false\n*a) x\nb)  y\n");
+    let (quiz, r) = quiz_of(&src);
+    let json: serde_json::Value = serde_json::from_str(&export::json(&quiz).unwrap()).unwrap();
+    assert_eq!(json["shuffle_answers"], true);
+    assert_eq!(json["items"][2]["shuffle"], false);
+    let file = quizmd::build(quiz, &r).unwrap();
+    let (yaml, _) = qti::canvas_yaml(&file).unwrap();
+    assert!(yaml.contains("shuffle_answers: true"));
+    assert_eq!(yaml.matches("shuffled: true").count(), 2, "{yaml}");
+    assert_eq!(yaml.matches("shuffled: false").count(), 1, "{yaml}");
+    let package = qti::export(&file, Version::V1_2, &qti::Options::default()).unwrap();
+    let all: String = package.files.values().map(|b| String::from_utf8_lossy(b).into_owned()).collect();
+    assert!(all.contains("<shuffle_answers>true</shuffle_answers>"));
+    assert_eq!(all.matches("shuffle=\"Yes\"").count(), 3, "{all}");
+    assert_eq!(all.matches("render_choice shuffle=\"No\"").count(), 1, "{all}");
+}
+
+/// A question with a key is the same item in a package wherever it stands.
+#[test]
+fn a_key_names_an_item() {
+    let one = "1.  Keyed?\nKey: the-one\n*a) x\nb)  y\n";
+    let other = "1.  New?\n*a) x\nb)  y\n";
+    for version in [Version::V1_2, Version::V2_1] {
+        let ids = |src: &str| -> Vec<String> {
+            let (quiz, r) = quiz_of(&format!("---\ntitle: T\n---\n\n{src}"));
+            let package = qti::export(&quizmd::build(quiz, &r).unwrap(), version, &qti::Options::default()).unwrap();
+            let all: String = package.files.iter().filter(|(n, _)| !n.contains("manifest") && !n.contains("meta")).map(|(_, b)| String::from_utf8_lossy(b).into_owned()).collect();
+            let doc_ids = regex::Regex::new(r#"<(?:item ident|assessmentItem [^>]*?identifier)="([^"]+)""#).unwrap();
+            doc_ids.captures_iter(&all).map(|c| c[1].to_string()).collect()
+        };
+        let alone = ids(one);
+        let second = ids(&format!("{other}\n{}", one.replace("1.", "2.")));
+        assert_eq!(alone.len(), 1, "{alone:?}");
+        assert!(second.contains(&alone[0]), "{version:?}: {alone:?} in {second:?}");
+    }
 }

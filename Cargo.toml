@@ -6,3 +6,7 @@ members = ["crates/quizmd", "crates/quizmd-cli"]
 version = "2.0.0"
 edition = "2021"
 license = "MIT"
+# Where the releases are: cargo binstall downloads the command from here.
+repository = "https://github.com/Compiler-Driven-Optimization-Lab/quizmd"
+keywords = ["quiz", "qti", "canvas", "markdown", "exam"]
+categories = ["command-line-utilities", "text-processing"]

@@ -1,7 +1,7 @@
 //! quizmd 2.0: reading a quiz file, its includes and its pools.
 
 pub mod fmt;
-pub mod lex;
+pub(crate) mod lex;
 mod parse;
 
 use std::collections::BTreeMap;

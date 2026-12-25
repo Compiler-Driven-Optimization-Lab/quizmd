@@ -14,9 +14,49 @@ pub const PROJECT_FILE: &str = "quizmd.toml";
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Project {
+    /// The version of quizmd the file is written for, as `"2.0"`. A file
+    /// that names a later one than the tool at hand is refused with that
+    /// reason, in place of a complaint about a key the tool does not know.
+    pub quizmd: Option<String>,
     /// Values for `{{ name }}` in front matter.
     pub vars: BTreeMap<String, toml::Value>,
     pub canvas: Canvas,
+    pub export: Export,
+}
+
+/// How the HTML page and the paper exams look.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Export {
+    /// The built-in style: `plain`, `exam` or `compact`.
+    pub style: Option<String>,
+    /// What a style's heading shows: `course`, `term`, `date`,
+    /// `instructor`, and any other name a template of your own asks for.
+    pub fields: BTreeMap<String, toml::Value>,
+    pub html: Target,
+    pub typst: Target,
+    pub latex: Target,
+}
+
+/// One format's own files, by their paths from the root.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Target {
+    /// A template that replaces the built-in one.
+    pub template: Option<String>,
+    /// HTML only: a stylesheet added after the style's own.
+    pub css: Option<String>,
+}
+
+/// The `major.minor` of a version, or `None` if it is not written so.
+fn major_minor(v: &str) -> Option<(u64, u64)> {
+    let mut parts = v.trim().split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = match parts.next() {
+        Some(m) => m.parse().ok()?,
+        None => 0,
+    };
+    parts.all(|p| p.parse::<u64>().is_ok()).then_some((major, minor))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -42,7 +82,22 @@ fn scalar(v: &toml::Value) -> Option<String> {
 
 impl Project {
     pub fn parse(src: &str) -> Result<Project> {
+        // The version is read first: it says whether the rest can be.
+        let table: toml::Table = toml::from_str(src).map_err(|e| Error::new(e.message().to_string()))?;
+        if let Some(v) = table.get("quizmd") {
+            let this = major_minor(env!("CARGO_PKG_VERSION")).expect("the crate's version");
+            match v.as_str().and_then(major_minor) {
+                None => return Err(Error::new(format!("quizmd = {v}: the version is written as text, as in quizmd = \"{}.{}\"", this.0, this.1))),
+                Some(want) if want.0 != this.0 || want.1 > this.1 => {
+                    return Err(Error::new(format!("the project is written for quizmd {}.{}, and this is quizmd {}.{}", want.0, want.1, this.0, this.1)));
+                }
+                Some(_) => {}
+            }
+        }
         let p: Project = toml::from_str(src).map_err(|e| Error::new(e.message().to_string()))?;
+        if let Some(name) = p.export.fields.iter().find(|(_, v)| scalar(v).is_none()).map(|(k, _)| k) {
+            return Err(Error::new(format!("export.fields.{name} must be text, a number or true/false")));
+        }
         if let Some(name) = p.vars.iter().find(|(_, v)| scalar(v).is_none()).map(|(k, _)| k) {
             return Err(Error::new(format!("vars.{name} must be text, a number or true/false")));
         }

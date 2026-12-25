@@ -1,0 +1,17 @@
+/* exam: a paper to print, with a place for a name. */
+body { font: 12pt/1.45 Georgia, "Times New Roman", serif; color: #000; max-width: 48rem; }
+.quiz-header { text-align: center; border-bottom: 2px solid #000; padding-bottom: .8rem; margin-bottom: 1.2rem; }
+.quiz-header h1 { font-size: 1.7rem; margin: .3rem 0; }
+.fields { font-variant: small-caps; letter-spacing: .03em; }
+.total { font-style: italic; margin: .2rem 0 0; }
+.student { display: flex; gap: .6rem; align-items: flex-end; margin: 1.4rem 0 0; text-align: left; }
+.solutions .student { display: none; }
+.student .rule { flex: 3; border-bottom: 1px solid #000; height: 1.4rem; }
+.student .rule.short { flex: 1; }
+.description { border: 1px solid #000; padding: 0 .8rem; margin-bottom: 1.2rem; }
+.head { display: flex; justify-content: space-between; border-bottom: 1px solid #999; }
+.points { font-style: italic; }
+.note { border-left: 3px solid #000; }
+pre { border: 1px solid #999; }
+.pool { border: 1px dashed #000; }
+@page { margin: 2cm; }

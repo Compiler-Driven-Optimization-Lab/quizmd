@@ -2,11 +2,13 @@
 //! Canvas form: the neutral JSON model, an HTML page, and paper exams.
 
 mod html;
+mod look;
 mod neutral;
 mod paper;
 mod sheet;
 
 pub use self::html::html;
+pub use self::look::{css, field_name, template, Format, Options, Style};
 pub use self::neutral::{document, Document};
 pub use self::paper::{paper, Paper};
 use crate::error::{Error, Result};

@@ -2,3 +2,4 @@ title A quiz with no front matter
 1 short-answer 1
 2 true-false 1
 total 2
+10 warning heading-ignored

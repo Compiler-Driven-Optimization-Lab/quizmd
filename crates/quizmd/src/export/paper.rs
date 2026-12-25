@@ -5,6 +5,7 @@ use std::cell::Cell;
 use comrak::nodes::{AstNode, ListType, NodeValue};
 use regex::Regex;
 
+use super::look::{self, Format, Options};
 use super::sheet::{sheet, Block, Part, BLANK_CLOSE, BLANK_OPEN};
 use super::Output;
 use crate::error::Result;
@@ -288,61 +289,53 @@ impl Writer {
         let blank = Regex::new(&format!("{BLANK_OPEN}([^{BLANK_CLOSE}]*){BLANK_CLOSE}")).expect("pattern");
         blank
             .replace_all(&out, |m: &regex::Captures| match (self.t, m[1].is_empty()) {
-                (Paper::Typst, true) => "#box(width: 3cm, height: 0.9em, stroke: (bottom: 0.5pt));".to_string(),
-                (Paper::Typst, false) => format!("#underline[~{}~];", &m[1]),
-                (Paper::Latex, true) => "\\underline{\\hspace{3cm}}".to_string(),
-                (Paper::Latex, false) => format!("\\underline{{~{}~}}", &m[1]),
+                (Paper::Typst, _) => format!("#quiz-blank[{}];", &m[1]),
+                (Paper::Latex, true) => "\\quizblank{}".to_string(),
+                (Paper::Latex, false) => format!("\\quizfilled{{{}}}", &m[1]),
             })
             .into_owned()
     }
 }
 
-/// Writes a quiz as a paper exam. With `solutions`, it also shows the
-/// answers, feedback and solutions.
-pub fn paper(quiz: &Quiz, t: Paper, solutions: bool) -> Result<Output> {
-    let sheet = sheet(quiz, solutions)?;
+/// Writes a quiz as a paper exam, in the style or the template that
+/// `opts` names. With solutions, it also shows the answers, feedback and
+/// solutions.
+pub fn paper(quiz: &Quiz, t: Paper, opts: &Options) -> Result<Output> {
+    let solutions = opts.solutions;
+    let sheet = sheet(quiz, opts)?;
     let w = Writer { t, math: Cell::new(false) };
     let typst = t == Paper::Typst;
     let points = |p: f64| format!("{} point{}", float(p), if p == 1.0 { "" } else { "s" });
     let mut b = String::new();
     let total = format!("{}{}", points(sheet.points), if solutions { " — answer key" } else { "" });
     if typst {
-        b.push_str(&format!("#align(center)[#text(size: 17pt, weight: \"bold\")[{}]]\n", w.escape(&sheet.title)));
-        b.push_str(&format!("#align(center)[#emph[{}]]\n\n", w.escape(&total)));
+        b.push_str(&format!("#quiz-header(title: [{}], total: [{}])\n\n", w.escape(&sheet.title), w.escape(&total)));
     } else {
-        b.push_str(&format!("{{\\centering\\LARGE\\bfseries {}\\par}}\n", w.escape(&sheet.title)));
-        b.push_str(&format!("{{\\centering\\emph{{{}}}\\par}}\n\n", w.escape(&total)));
+        b.push_str(&format!("\\quizheader{{{}}}{{{}}}\n\n", w.escape(&sheet.title), w.escape(&total)));
     }
     if !sheet.description.is_empty() {
         b.push_str(&format!("{}\n\n", w.md(&sheet.description)));
     }
-    let rule = if typst { "#line(length: 100%, stroke: 0.5pt)\n\n" } else { "\\par\\hrulefill\\par\n\n" };
+    let rule = if typst { "#quiz-rule()\n\n" } else { "\\quizrule\n\n" };
     b.push_str(rule);
     for block in &sheet.blocks {
         match block {
-            Block::PoolStart(note) => {
-                b.push_str(rule);
-                b.push_str(&if typst { format!("#emph[{}]\n\n", w.escape(note)) } else { format!("\\emph{{{}}}\\par\n\n", w.escape(note)) });
-            }
-            Block::PoolEnd => b.push_str(rule),
+            Block::PoolStart(note) => b.push_str(&if typst { format!("#quiz-pool[{}]\n\n", w.escape(note)) } else { format!("\\quizpool{{{}}}\n\n", w.escape(note)) }),
+            Block::PoolEnd => b.push_str(if typst { "#quiz-pool-end()\n\n" } else { "\\quizpoolend\n\n" }),
             Block::Text { title, body, .. } => {
                 if !title.is_empty() {
-                    b.push_str(&if typst { format!("#strong[{}]\n\n", w.escape(title)) } else { format!("\\textbf{{{}}}\\par\n\n", w.escape(title)) });
+                    b.push_str(&if typst { format!("#quiz-text-title[{}]\n\n", w.escape(title)) } else { format!("\\quiztexttitle{{{}}}\n\n", w.escape(title)) });
                 }
                 b.push_str(&format!("{}\n\n", w.md(body)));
             }
             Block::Question { number, points: p, parts, .. } => {
-                let head = w.escape(&format!("({})", points(*p)));
-                b.push_str(&if typst { format!("#strong[{number}.] #h(0.4em) #emph[{head}]\n\n") } else { format!("\\textbf{{{number}.}}\\enspace\\emph{{{head}}}\\par\n\n") });
+                let worth = w.escape(&points(*p));
+                b.push_str(&if typst { format!("#quiz-question({number}, [{worth}])[\n") } else { format!("\\begin{{quizquestion}}{{{number}}}{{{worth}}}\n") });
                 for part in parts {
                     match part {
                         Part::Body(text) => b.push_str(&format!("{}\n\n", w.md(text))),
                         Part::Choices { multiple, items } => {
-                            if typst {
-                                b.push_str("#grid(columns: (auto, auto, 1fr), column-gutter: 0.5em, row-gutter: 0.8em,\n");
-                            } else {
-                                b.push_str("\\begin{itemize}\n");
-                            }
+                            b.push_str(&if typst { format!("#quiz-choices(multiple: {multiple},\n") } else { "\\begin{quizchoices}\n".to_string() });
                             for (i, item) in items.iter().enumerate() {
                                 let letter = ((b'a' + (i % 26) as u8) as char).to_string();
                                 let mut text = w.md(&item.text);
@@ -351,30 +344,21 @@ pub fn paper(quiz: &Quiz, t: Paper, solutions: bool) -> Result<Output> {
                                     text.push_str(&if typst { format!("\n\n#emph[{note}]") } else { format!("\\par\\emph{{{note}}}") });
                                 }
                                 if typst {
-                                    let fill = if item.correct { ", fill: black" } else { "" };
-                                    let mark = if *multiple {
-                                        format!("#box(width: 0.8em, height: 0.8em, stroke: 0.5pt{fill})")
-                                    } else {
-                                        format!("#box(circle(radius: 0.4em, stroke: 0.5pt{fill}))")
-                                    };
-                                    b.push_str(&format!("[{mark}], [({letter})], [{text}],\n"));
+                                    b.push_str(&format!("  ({}, \"{letter}\", [{text}]),\n", item.correct));
                                 } else {
-                                    let mark = match (multiple, item.correct) {
-                                        (true, false) => "$\\square$",
-                                        (true, true) => "$\\blacksquare$",
-                                        (false, false) => "$\\bigcirc$",
-                                        (false, true) => "\\raisebox{-0.25ex}{\\LARGE$\\bullet$}",
+                                    let command = match (multiple, item.correct) {
+                                        (true, false) => "quizbox",
+                                        (true, true) => "quizboxcorrect",
+                                        (false, false) => "quizradio",
+                                        (false, true) => "quizradiocorrect",
                                     };
-                                    b.push_str(&format!("\\item[{mark}] ({letter}) {text}\n"));
+                                    b.push_str(&format!("\\{command}{{{letter}}} {text}\n"));
                                 }
                             }
-                            b.push_str(if typst { ")\n\n" } else { "\\end{itemize}\n\n" });
+                            b.push_str(if typst { ")\n\n" } else { "\\end{quizchoices}\n\n" });
                         }
                         Part::Lines(n) => {
-                            for _ in 0..*n {
-                                b.push_str(if typst { "#v(0.7cm)\n#line(length: 100%, stroke: 0.4pt)\n" } else { "\\vspace{0.7cm}\\hrule\n" });
-                            }
-                            b.push('\n');
+                            b.push_str(&if typst { format!("#quiz-lines({n})\n\n") } else { format!("{}\n", "\\quizline\n".repeat(*n)) });
                         }
                         Part::List { label, items, numbered } => {
                             if !label.is_empty() {
@@ -398,24 +382,32 @@ pub fn paper(quiz: &Quiz, t: Paper, solutions: bool) -> Result<Output> {
                         Part::Note { label, text } => {
                             let text = w.md(text);
                             b.push_str(&if typst {
-                                format!("#block(fill: luma(235), inset: 6pt, radius: 3pt, width: 100%)[#strong[{label}.]; {text}]\n\n")
+                                format!("#quiz-note(\"{label}\")[{text}]\n\n")
                             } else {
-                                format!("\\begin{{quote}}\n\\textbf{{{label}.}} {text}\n\\end{{quote}}\n\n")
+                                format!("\\begin{{quiznote}}{{{label}}}\n{text}\n\\end{{quiznote}}\n\n")
                             });
                         }
                     }
                 }
-                b.push_str(if typst { "#v(0.8em)\n\n" } else { "\\medskip\n\n" });
+                b.push_str(if typst { "]\n\n" } else { "\\end{quizquestion}\n\n" });
             }
         }
     }
+    let fields = opts.all_fields();
+    let template = opts.template.clone().unwrap_or_else(|| look::template(if typst { Format::Typst } else { Format::Latex }, opts.style));
     let text = if typst {
+        let data: Vec<String> = fields.iter().map(|(k, v)| format!("{}: {}", typst_string(k), typst_string(v))).collect();
+        // A dictionary of one entry needs its comma; an empty one is (:).
+        let data = if data.is_empty() { "(:)".to_string() } else { format!("({},)", data.join(", ")) };
         let mitex = if w.math.get() { "// Math is written in LaTeX, which the mitex package reads.\n#import \"@preview/mitex:0.2.7\": mi\n" } else { "" };
-        format!("#set page(paper: \"a4\", margin: 2cm, numbering: \"1\")\n#set text(size: 11pt)\n{mitex}\n{b}")
+        format!("// Written by quizmd. What the template reads:\n#let quiz-fields = {data}\n#let quiz-solutions = {solutions}\n{mitex}\n{}\n\n// The quiz.\n{b}", template.trim_end())
     } else {
-        format!(
-            "\\documentclass[11pt]{{article}}\n\\usepackage[margin=2cm]{{geometry}}\n\\usepackage[T1]{{fontenc}}\n\\usepackage[utf8]{{inputenc}}\n\\usepackage{{amsmath,amssymb,graphicx}}\n\\usepackage[normalem]{{ulem}}\n\\usepackage[hidelinks]{{hyperref}}\n\\setlength{{\\parindent}}{{0pt}}\n\\setlength{{\\parskip}}{{0.6em}}\n\\begin{{document}}\n\n{b}\\end{{document}}\n"
-        )
+        let mut data = format!("\\newif\\ifquizsolutions \\quizsolutions{solutions}\n\\makeatletter\n");
+        for (k, v) in &fields {
+            data.push_str(&format!("\\@namedef{{quizfield@{k}}}{{{}}}\n", w.escape(v)));
+        }
+        data.push_str("\\makeatother\n");
+        format!("% Written by quizmd. What the template reads:\n{data}\n{}\n\n\\begin{{document}}\n\n{b}\\end{{document}}\n", template.trim_end())
     };
     Ok(Output { text, omitted: sheet.omitted })
 }

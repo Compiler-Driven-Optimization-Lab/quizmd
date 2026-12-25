@@ -2,6 +2,9 @@
 
 use std::cell::Cell;
 
+use std::collections::BTreeMap;
+
+use super::look::{self, Format, Options};
 use super::sheet::{sheet, Block, Part, BLANK_CLOSE, BLANK_OPEN};
 use super::Output;
 use crate::error::Result;
@@ -9,31 +12,6 @@ use crate::gofmt::{float, html_escape};
 use crate::inline::{protect, restore};
 use crate::parse::Quiz;
 use crate::render::Renderer;
-
-const STYLE: &str = r#"
-body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; }
-h1 { margin-bottom: 0; }
-.total, .points { color: #555; font-style: italic; }
-.question, .text, .pool-note { margin: 1.6rem 0; }
-.question { break-inside: avoid; }
-.number { font-weight: 700; margin-right: .4rem; }
-.choices { list-style: none; padding-left: .5rem; }
-.choices li { display: flex; gap: .6rem; margin: .35rem 0; }
-.choices p, .list p, .note p:last-child { margin: 0; }
-.note > p:first-of-type { display: inline; }
-.mark { flex: none; width: 1rem; text-align: center; }
-.correct { font-weight: 600; }
-.blank { display: inline-block; min-width: 6rem; border-bottom: 1px solid currentColor; text-align: center; }
-.line { border-bottom: 1px solid #999; height: 2rem; }
-.note { background: #f0f0f0; border-left: 3px solid #888; padding: .4rem .8rem; margin: .5rem 0; }
-.choice-note { color: #555; font-size: .9em; }
-.pool { border: 1px dashed #999; padding: 0 1rem; margin: 1.6rem 0; }
-.text { border-left: 3px solid #ccc; padding-left: 1rem; }
-pre { background: #f6f6f6; padding: .6rem; overflow-x: auto; }
-table { border-collapse: collapse; } td, th { border: 1px solid #bbb; padding: .2rem .5rem; }
-img { max-width: 100%; }
-@media print { body { margin: 0; max-width: none; } .note { background: none; } }
-"#;
 
 const MATHJAX: &str = r#"<script>window.MathJax = { loader: { load: ['ui/safe'] }, tex: { inlineMath: [['\\(', '\\)']] } };</script>
 <script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
@@ -73,15 +51,39 @@ impl Page<'_> {
     }
 }
 
-/// Writes a quiz as an HTML page. With `solutions`, the page also shows
-/// the answers, feedback and solutions.
-pub fn html(quiz: &Quiz, r: &dyn Renderer, solutions: bool) -> Result<Output> {
-    let sheet = sheet(quiz, solutions)?;
+/// Writes a quiz as an HTML page, in the style or the template that
+/// `opts` names. With solutions, the page also shows the answers,
+/// feedback and solutions.
+pub fn html(quiz: &Quiz, r: &dyn Renderer, opts: &Options) -> Result<Output> {
+    let solutions = opts.solutions;
+    let sheet = sheet(quiz, opts)?;
     let page = Page { r, math: Cell::new(false) };
-    let mut b = String::new();
-    b.push_str(&format!("<h1>{}</h1>\n", html_escape(&sheet.title)));
+    let fields = opts.all_fields();
+    let spans = |names: &[&str]| -> String {
+        names
+            .iter()
+            .filter_map(|n| fields.get(*n).map(|v| (n, v)))
+            .map(|(n, v)| format!("<span class=\"field {n}\">{}{}</span>", if *n == "version" { "Version " } else { "" }, html_escape(v)))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut h = String::from("<header class=\"quiz-header\">\n");
+    let above = spans(&["course", "term"]);
+    if !above.is_empty() {
+        h.push_str(&format!("<p class=\"fields\">{above}</p>\n"));
+    }
+    h.push_str(&format!("<h1>{}</h1>\n", html_escape(&sheet.title)));
+    let below = spans(&["instructor", "date", "version"]);
+    if !below.is_empty() {
+        h.push_str(&format!("<p class=\"fields\">{below}</p>\n"));
+    }
     let key = if solutions { " — answer key" } else { "" };
-    b.push_str(&format!("<p class=\"total\">{} point{}{key}</p>\n", float(sheet.points), if sheet.points == 1.0 { "" } else { "s" }));
+    h.push_str(&format!("<p class=\"total\">{} point{}{key}</p>\n", float(sheet.points), if sheet.points == 1.0 { "" } else { "s" }));
+    if !solutions {
+        h.push_str("<p class=\"student\"><span>Name:</span><span class=\"rule\"></span><span>ID:</span><span class=\"rule short\"></span></p>\n");
+    }
+    h.push_str("</header>");
+    let mut b = String::new();
     if !sheet.description.is_empty() {
         b.push_str(&format!("<div class=\"description\">{}</div>\n", page.md(&sheet.description, None)?));
     }
@@ -100,7 +102,7 @@ pub fn html(quiz: &Quiz, r: &dyn Renderer, solutions: bool) -> Result<Output> {
                 let dir = dir.as_deref();
                 b.push_str("<section class=\"question\">\n");
                 b.push_str(&format!(
-                    "<p><span class=\"number\">{number}.</span><span class=\"points\">({} point{})</span></p>\n",
+                    "<p class=\"head\"><span class=\"number\">{number}.</span><span class=\"points\">({} point{})</span></p>\n",
                     float(*points),
                     if *points == 1.0 { "" } else { "s" }
                 ));
@@ -143,10 +145,21 @@ pub fn html(quiz: &Quiz, r: &dyn Renderer, solutions: bool) -> Result<Output> {
             }
         }
     }
-    let script = if page.math.get() { MATHJAX } else { "" };
-    let text = format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>{STYLE}</style>\n{script}</head>\n<body>\n{b}</body>\n</html>\n",
-        html_escape(&sheet.title)
-    );
+    let mut style = look::css(opts.style);
+    if let Some(css) = &opts.css {
+        // A stylesheet cannot close the element it is written in.
+        style.push_str(&css.replace("</", "<\\/"));
+    }
+    let class = format!("quiz style-{}{}", opts.style.name(), if solutions { " solutions" } else { "" });
+    let values = BTreeMap::from([
+        ("title", html_escape(&sheet.title)),
+        ("style", style),
+        ("head", if page.math.get() { MATHJAX.trim_end().to_string() } else { String::new() }),
+        ("class", class),
+        ("header", h),
+        ("body", b.trim_end().to_string()),
+    ]);
+    let template = opts.template.clone().unwrap_or_else(|| look::template(Format::Html, opts.style));
+    let text = look::fill(&template, &values, &fields)?;
     Ok(Output { text, omitted: sheet.omitted })
 }

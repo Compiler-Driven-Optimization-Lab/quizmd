@@ -1,0 +1,73 @@
+% The exported quiz defines, above this template:
+%   \ifquizsolutions      true in an answer key
+%   \quizfield{name}      the text of a field: course, term, date,
+%                         instructor, version, and whatever else you pass
+%                         with --field (empty when it was not given)
+% and after it the document begins: the quiz, which uses the commands
+% defined here. Change what they draw as you like; keep their names and
+% arguments. This file is a preamble only: quizmd opens and closes the
+% document itself.
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,graphicx}
+\usepackage[normalem]{ulem}
+\usepackage[hidelinks]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.6em}
+
+\makeatletter
+\providecommand{\quizfield}[1]{\csname quizfield@#1\endcsname}
+% \quizwith{name}{if the field was given}{if not}
+\newcommand{\quizwith}[3]{\@ifundefined{quizfield@#1}{#3}{#2}}
+\makeatother
+
+\newcommand{\quizrule}{\par\hrulefill\par}
+
+% The top of the first page: the title and the total, as words.
+\newcommand{\quizheader}[2]{%
+  \begin{center}
+  \quizwith{course}{\textsc{\quizfield{course}}\par}{}%
+  \quizwith{term}{\textsc{\quizfield{term}}\par}{}%
+  {\LARGE\bfseries #1\par}
+  \quizwith{instructor}{\quizfield{instructor}\par}{}%
+  \quizwith{date}{\quizfield{date}\par}{}%
+  \quizwith{version}{Version \quizfield{version}\par}{}%
+  \emph{#2}\par
+  \end{center}
+  \ifquiznameline\ifquizsolutions\else
+    \medskip Name: \hrulefill\quad ID: \makebox[4cm]{\hrulefill}\par\medskip
+  \fi\fi
+}
+
+% A pool: the sentence that says how many of its questions a student gets.
+\newcommand{\quizpool}[1]{\quizrule\emph{#1}\par}
+\newcommand{\quizpoolend}{\quizrule}
+
+% The title of a text region.
+\newcommand{\quiztexttitle}[1]{\textbf{#1}\par}
+
+% One question: its number and its points as words.
+\newenvironment{quizquestion}[2]{%
+  \ifquizpointsright
+    \textbf{#1.}\hfill\emph{#2}\par
+  \else
+    \textbf{#1.}\enspace\emph{(#2)}\par
+  \fi}{\par\quizgap}
+
+% Choices, each begun by one of four commands with its letter. The
+% correct ones are used in an answer key only.
+\newenvironment{quizchoices}{\begin{itemize}}{\end{itemize}}
+\newcommand{\quizradio}[1]{\item[$\bigcirc$] (#1) }
+\newcommand{\quizradiocorrect}[1]{\item[\raisebox{-0.25ex}{\LARGE$\bullet$}] (#1) }
+\newcommand{\quizbox}[1]{\item[$\square$] (#1) }
+\newcommand{\quizboxcorrect}[1]{\item[$\blacksquare$] (#1) }
+
+% A ruled line to write an answer on.
+\newcommand{\quizline}{\vspace{\quizlineheight}\hrule}
+
+% An answer, feedback or a solution: in an answer key only.
+\newenvironment{quiznote}[1]{\begin{quote}\textbf{#1.} }{\end{quote}}
+
+% A blank in the text, and one that holds its answer in an answer key.
+\newcommand{\quizblank}{\underline{\hspace{3cm}}}
+\newcommand{\quizfilled}[1]{\underline{~#1~}}

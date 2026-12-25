@@ -15,6 +15,7 @@ use crate::include::expand;
 use crate::inline::{any_of_pattern, equation, parse_blank, parse_blank2, protect, restore, Blank, BlankKind};
 use crate::model::{self, File, Item};
 use crate::parse::{parse, shuffles, Answer, Question, QuestionType, Quiz, Settings};
+use crate::diag::{Diagnostic, Severity};
 use crate::render::{dir_of, Renderer};
 
 /// Reads a text quiz and compiles it.
@@ -25,14 +26,73 @@ pub fn compile(src: &str, r: &dyn Renderer) -> Result<File> {
 const FRONT_KEYS: &[&str] =
     &["title", "published", "points_possible", "grading_type", "group", "outcomes", "due_at", "unlock_at", "lock_at", "instructions", "quiz_settings"];
 
-/// Compiles a parsed quiz. Its items have no IDs.
-pub fn build(mut q: Quiz, r: &dyn Renderer) -> Result<File> {
+/// Compiles a parsed quiz. Its items have no IDs. Stops at the first
+/// error, as the reference does; [`build_all`] reports every one.
+pub fn build(q: Quiz, r: &dyn Renderer) -> Result<File> {
+    let mut errors = Vec::new();
+    match build_in(q, r, &mut errors, false) {
+        Some(f) if errors.is_empty() => Ok(f),
+        _ => Err(errors.swap_remove(0)),
+    }
+}
+
+/// Compiles a parsed quiz, going on past a mistake to find the rest: one
+/// diagnostic for each setting of the front matter and each question that
+/// cannot be compiled, in the order of the file. `file` names the quiz in
+/// them.
+pub fn build_all(q: Quiz, r: &dyn Renderer, file: &str) -> std::result::Result<File, Vec<Diagnostic>> {
+    let mut errors = Vec::new();
+    match build_in(q, r, &mut errors, true) {
+        Some(f) if errors.is_empty() => Ok(f),
+        _ => Err(errors
+            .into_iter()
+            .map(|e| Diagnostic {
+                code: if e.code.is_empty() { "compile" } else { e.code }.to_string(),
+                severity: Severity::Error,
+                file: e.file.unwrap_or_else(|| file.to_string()),
+                line: e.line.unwrap_or(0),
+                message: e.message,
+            })
+            .collect()),
+    }
+}
+
+/// The compiler proper. With `all`, an error is recorded and the work goes
+/// on with an empty value in its place; without, the first one ends it.
+fn build_in(mut q: Quiz, r: &dyn Renderer, errors: &mut Vec<Error>, all: bool) -> Option<File> {
+    // What a failed step leaves: its error, and a default to go on with.
+    macro_rules! check {
+        ($result:expr) => {
+            match $result {
+                Ok(v) => v,
+                Err(e) => {
+                    errors.push(e);
+                    if !all {
+                        return None;
+                    }
+                    Default::default()
+                }
+            }
+        };
+    }
+    // 1.x reads math and blanks in indented code, as its reference does.
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            crate::inline::INDENTED_CODE.set(true);
+        }
+    }
+    let _restore = Restore;
+    crate::inline::INDENTED_CODE.set(q.syntax2);
     let mut f = File::default();
-    expand(&mut q, &|p| r.read_file(p))?;
+    if let Err(e) = expand(&mut q, &|p| r.read_file(p)) {
+        errors.push(e.coded("include"));
+        return None;
+    }
     let front = q.front.clone().unwrap_or_default();
     for key in front.keys() {
         if !FRONT_KEYS.contains(&key.as_str()) {
-            return Err(Error::new(format!("front matter: unknown key {key:?} (expected one of {})", FRONT_KEYS.join(", "))));
+            check!(Err::<(), _>(Error::new(format!("front matter: unknown key {key:?} (expected one of {})", FRONT_KEYS.join(", "))).coded("front-matter")));
         }
     }
     let text = |key: &str| -> Result<String> {
@@ -41,34 +101,34 @@ pub fn build(mut q: Quiz, r: &dyn Renderer) -> Result<File> {
             Some(v) => {
                 let s = model::str(v);
                 if s.contains("{{") {
-                    r.template(key, &s)
+                    r.template(key, &s).map_err(|e| e.coded("template"))
                 } else {
                     Ok(s)
                 }
             }
         }
     };
-    f.title = text("title")?;
-    f.grading_type = text("grading_type")?;
-    f.group = text("group")?;
-    f.due_at = text("due_at")?;
-    f.unlock_at = text("unlock_at")?;
-    f.lock_at = text("lock_at")?;
-    let mut instructions = text("instructions")?;
+    f.title = check!(text("title"));
+    f.grading_type = check!(text("grading_type"));
+    f.group = check!(text("group"));
+    f.due_at = check!(text("due_at"));
+    f.unlock_at = check!(text("unlock_at"));
+    f.lock_at = check!(text("lock_at"));
+    let mut instructions = check!(text("instructions"));
     if f.title.is_empty() {
         f.title = q.title.clone();
     }
-    if f.title.is_empty() {
-        return Err(Error::new("quiz needs a title (front matter title or a Quiz title: line)"));
+    if f.title.is_empty() && errors.is_empty() {
+        check!(Err::<(), _>(Error::new("quiz needs a title (front matter title or a Quiz title: line)").coded("front-matter")));
     }
     if let Some(v) = front.get("published") {
-        f.published = v.as_bool().ok_or_else(|| Error::new("front matter: published must be true or false"))?;
+        f.published = check!(v.as_bool().ok_or_else(|| Error::new("front matter: published must be true or false").coded("front-matter")));
     }
     if instructions.is_empty() {
         instructions = q.description.clone();
     }
     if !instructions.is_empty() {
-        f.instructions = render_text(&instructions, r, None, None).map_err(|e| e.context("instructions"))?;
+        f.instructions = check!(render_text(&instructions, r, None, None).map_err(|e| e.context("instructions").coded("render")));
     }
     if let Some(Value::Object(s)) = front.get("quiz_settings") {
         f.settings = Some(s.clone());
@@ -82,7 +142,7 @@ pub fn build(mut q: Quiz, r: &dyn Renderer) -> Result<File> {
             f.outcomes = s.split([',', ' ']).filter(|g| !g.is_empty()).map(String::from).collect();
         }
         Some(Value::Array(a)) => f.outcomes = a.iter().map(model::str).collect(),
-        Some(_) => return Err(Error::new("front matter: outcomes is a list of outcomes' vendor_guids")),
+        Some(_) => check!(Err(Error::new("front matter: outcomes is a list of outcomes' vendor_guids").coded("front-matter"))),
     }
     apply_options(&mut f, &q.options);
 
@@ -90,17 +150,27 @@ pub fn build(mut q: Quiz, r: &dyn Renderer) -> Result<File> {
     for (i, question) in q.questions.iter().enumerate() {
         // ./ links in a question file are relative to that file.
         let dir = (!question.file.is_empty()).then(|| dir_of(&question.file));
-        let mut it = build_item(i, question, &q, r, dir.as_deref()).map_err(|e| {
-            let e = Error::at(question.line, e.message);
+        let place = |e: Error| {
+            let at = Error { line: Some(question.line), file: None, ..e };
             if question.file.is_empty() {
-                e
+                at
             } else {
-                e.in_file(&question.file)
+                at.in_file(&question.file)
             }
-        })?;
+        };
+        if all {
+            SOFT.with(|s| *s.borrow_mut() = Some(Vec::new()));
+        }
+        let built = build_item(i, question, &q, r, dir.as_deref());
+        let soft = SOFT.with(|s| s.borrow_mut().take()).unwrap_or_default();
+        errors.extend(soft.into_iter().map(place));
+        let mut it: Item = check!(built.map_err(place));
         it.position = i as i64 + 1;
         it.entry.values_mut().for_each(whole_numbers);
         it.pool = question.pool;
+        if q.syntax2 {
+            it.key = question.key.clone();
+        }
         if question.pool.is_none() {
             total += it.points_possible;
         }
@@ -113,12 +183,11 @@ pub fn build(mut q: Quiz, r: &dyn Renderer) -> Result<File> {
     }
     f.points_possible = total;
     if let Some(v) = front.get("points_possible") {
-        f.points_possible = v.as_f64().ok_or_else(|| Error::new("front matter: points_possible must be a number"))?;
+        f.points_possible = check!(v.as_f64().ok_or_else(|| Error::new("front matter: points_possible must be a number").coded("front-matter")));
     }
-    Ok(f)
+    Some(f)
 }
 
-/// Writes whole floats as integers, as a trip through a YAML file does.
 fn whole_numbers(v: &mut Value) {
     match v {
         Value::Number(n) if n.is_f64() => {
@@ -349,7 +418,7 @@ fn build_item(index: usize, q: &Question, quiz: &Quiz, r: &dyn Renderer, dir: Op
             }
             for d in &q.distractors {
                 if answers.contains(d) {
-                    return Err(Error::new(format!("distractor {d:?} is also an answer")));
+                    return Err(Error::new(format!("distractor {d:?} is also an answer")).coded("distractor-is-answer"));
                 }
                 answers.push(d.clone());
             }
@@ -408,7 +477,7 @@ fn build_item(index: usize, q: &Question, quiz: &Quiz, r: &dyn Renderer, dir: Op
             put!("scoring_data", json!({"value": value}));
         }
         Formula => {
-            let f = q.formula.as_ref().ok_or_else(|| Error::new("a formula question needs a Formula: line"))?;
+            let f = q.formula.as_ref().ok_or_else(|| Error::new("a formula question needs a Formula: line").coded("formula-missing"))?;
             let seed = if v2 { formula_seed(&quiz.seed, f) } else { ids.seed.clone() };
             let value = build_formula(f, &seed)?;
             body = formula_vars(body, &f.vars);
@@ -424,7 +493,7 @@ fn build_item(index: usize, q: &Question, quiz: &Quiz, r: &dyn Renderer, dir: Op
     }
     entry.insert("item_body".into(), json!(body));
     if kind != Fill && kind != Short && !blanks.is_empty() {
-        return Err(Error::new("[[blanks]] belong in fill-in-the-blank questions"));
+        return Err(Error::new("[[blanks]] belong in fill-in-the-blank questions").coded("blank-misplaced"));
     }
     Ok(Item { id: q.id.clone(), entry_type: "Item".into(), points_possible: q.points, entry, ..Default::default() })
 }
@@ -571,7 +640,7 @@ pub(crate) fn build_formula(f: &FormulaAnswer, seed: &str) -> Result<Value> {
                 }
             }
         }
-        let out = out.ok_or_else(|| Error::new("formula has no finite value over its variables' ranges"))?;
+        let out = out.ok_or_else(|| Error::new("formula has no finite value over its variables' ranges").coded("formula-no-value"))?;
         solutions.push(json!({"inputs": inputs, "output": format_solution(out, f.scientific)}));
     }
     let numeric = if f.margin.is_empty() {
@@ -600,18 +669,41 @@ fn formula_vars(mut body: String, vars: &[Var]) -> String {
 
 type BlankFn<'a> = &'a mut dyn FnMut(&str) -> Result<String>;
 
+thread_local! {
+    /// While every error of a question is wanted: those of its texts so
+    /// far. Each such text is compiled as empty, and the question goes on.
+    static SOFT: std::cell::RefCell<Option<Vec<Error>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Keeps an error of one text for the end of its question, if they are
+/// being gathered.
+fn soften(e: Error) -> Result<String> {
+    SOFT.with(|s| match s.borrow_mut().as_mut() {
+        Some(list) => {
+            if !list.contains(&e) {
+                list.push(e);
+            }
+            Ok(String::new())
+        }
+        None => Err(e),
+    })
+}
+
 /// Renders Markdown with math as Canvas equations and, when `blank_fn` is
 /// set, `[[blanks]]` as the HTML it returns.
 fn render_text(md: &str, r: &dyn Renderer, dir: Option<&str>, mut blank_fn: Option<BlankFn>) -> Result<String> {
     let (protected, spans) = protect(md);
-    let out = r.fragment(&protected, dir)?;
+    let out = match r.fragment(&protected, dir) {
+        Ok(out) => out,
+        Err(e) => return soften(e),
+    };
     let mut blank_err = None;
     let out = restore(&out, &spans, |s| {
         if s.math {
             return equation(&s.text);
         }
         let Some(f) = blank_fn.as_mut() else {
-            blank_err.get_or_insert(Error::new("[[blanks]] belong in question text"));
+            blank_err.get_or_insert(Error::new("[[blanks]] belong in question text").coded("blank-misplaced"));
             return String::new();
         };
         f(&s.text).unwrap_or_else(|e| {
@@ -620,7 +712,7 @@ fn render_text(md: &str, r: &dyn Renderer, dir: Option<&str>, mut blank_fn: Opti
         })
     });
     match blank_err {
-        Some(e) => Err(e),
+        Some(e) => soften(e),
         None => Ok(out),
     }
 }

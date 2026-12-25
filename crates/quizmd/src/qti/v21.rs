@@ -50,13 +50,15 @@ pub(crate) fn export(f: &File, options: &Options) -> Result<Package> {
     V2.set(f.syntax2);
     let mut pool_at: Vec<Option<usize>> = vec![None; f.pools.len()];
     let mut n = 0;
+    let mut item_ids: Vec<String> = Vec::new();
     for (i, it) in f.items.iter().enumerate() {
         let location = format!("item {}", i + 1);
         if it.entry_type == "BankEntry" {
             p.warn(Code::BankEntryOmitted, &location, "left out an item bank entry, whose questions are in a bank the export cannot read".into());
             continue;
         }
-        let id = format!("item-{}", n + 1);
+        // A keyed question keeps its identifier wherever it stands.
+        let id = if it.key.is_empty() { format!("item-{}", n + 1) } else { format!("q-{}", it.key) };
         let mut c = Converter::new(base.as_ref(), &mut p, location.clone());
         let item = if it.entry_type == "Stimulus" {
             stimulus(&id, it, &mut c)
@@ -71,6 +73,7 @@ pub(crate) fn export(f: &File, options: &Options) -> Result<Package> {
             }
         };
         n += 1;
+        item_ids.push(id.clone());
         let file = format!("{ITEMS_FOLDER}/{id}.xml");
         p.files.insert(file.clone(), document(&item));
         // Canvas's importer takes a question's points from its weight.
@@ -132,16 +135,21 @@ pub(crate) fn export(f: &File, options: &Options) -> Result<Package> {
         el("outcomeDeclaration", &[("identifier", id), ("cardinality", "single"), ("baseType", "float")]).add(default_value(value))
     };
     let total = |id: &str| el("setOutcomeValue", &[("identifier", id)]).add(el("sum", &[]).add(el("testVariables", &[("variableIdentifier", id)])));
+    // From a 2.0 quiz: a quiz that cannot be gone back in is linear, and
+    // one shown a question at a time takes each answer as it is given.
+    let setting = |name: &str| f.settings.as_ref().and_then(|s| s.get(name));
+    let navigation = if V2.get() && setting("allow_backtracking").is_some_and(is_false) { "linear" } else { "nonlinear" };
+    let submission = if V2.get() && setting("one_at_a_time_type").and_then(|v| v.as_str()) == Some("question") { "individual" } else { "simultaneous" };
     let test = el("assessmentTest", &[("xmlns", NS), ("xmlns:xsi", XSI), ("xsi:schemaLocation", SCHEMA), ("identifier", &test_id), ("title", &f.title)])
         .add(outcome("SCORE", "0"))
         .add(outcome("MAXSCORE", &num(max_score)))
-        .add(el("testPart", &[("identifier", "part-1"), ("navigationMode", "nonlinear"), ("submissionMode", "simultaneous")]).add(section))
+        .add(el("testPart", &[("identifier", "part-1"), ("navigationMode", navigation), ("submissionMode", submission)]).add(section))
         .add(el("outcomeProcessing", &[]).add(total("SCORE")).add(total("MAXSCORE")));
     p.files.insert("assessment.xml".into(), document(&test));
 
     let mut test_res = el("resource", &[("identifier", &test_id), ("type", TEST_TYPE), ("href", "assessment.xml")]).add(el("file", &[("href", "assessment.xml")]));
-    for i in 0..n {
-        test_res.push(el("dependency", &[("identifierref", &format!("item-{}", i + 1))]));
+    for id in &item_ids {
+        test_res.push(el("dependency", &[("identifierref", id)]));
     }
     let manifest = el("manifest", &[("xmlns", CP_NS), ("xmlns:xsi", XSI), ("xsi:schemaLocation", CP_SCHEMA), ("identifier", &format!("manifest-{test_id}"))])
         .add(
@@ -349,7 +357,7 @@ fn question(id: &str, it: &Item, c: &mut Converter) -> std::result::Result<Node,
             q.body.push(text_entry_paragraph());
         }
 
-        "rich-fill-blank" => blank_ids = Some(blanks(&mut q, data, list(value), points, c)?),
+        "rich-fill-blank" => blank_ids = Some(blanks(&mut q, data, list(value), points, c, props)?),
 
         "essay" => {
             graded = false;
@@ -371,7 +379,11 @@ fn question(id: &str, it: &Item, c: &mut Converter) -> std::result::Result<Node,
             }
         }
 
-        "matching" => matching(&mut q, data, scoring, algorithm == "PartialDeep", points),
+        "matching" => {
+            // From a 2.0 quiz the answers are shuffled when the question says so.
+            let shuffled = V2.get() && is_true(field(field(field(props, "shuffle_rules"), "questions"), "shuffled"));
+            matching(&mut q, data, scoring, algorithm == "PartialDeep", points, shuffled)
+        }
 
         "categorization" => categorization(&mut q, data, list(value), points),
 
@@ -409,7 +421,7 @@ fn text_entry_paragraph() -> Node {
 
 /// Pairs prompts with answers in a matchInteraction, each correct pair
 /// worth an equal share of the points when `partial` is set.
-fn matching(q: &mut Parts, data: &Value, scoring: &Value, partial: bool, points: f64) {
+fn matching(q: &mut Parts, data: &Value, scoring: &Value, partial: bool, points: f64, shuffled: bool) {
     let prompts = list(field(data, "questions"));
     let count = prompts.len().to_string();
     let mut answers: BTreeMap<String, String> = BTreeMap::new(); // answer text -> identifier
@@ -424,13 +436,18 @@ fn matching(q: &mut Parts, data: &Value, scoring: &Value, partial: bool, points:
     let mut pairs = Vec::new();
     for (i, p) in prompts.iter().enumerate() {
         let id = format!("prompt_{}", i + 1);
-        prompt_set.push(el("simpleAssociableChoice", &[("identifier", &id), ("matchMax", "1")]).add(text(str(field(p, "item_body")))));
+        // The prompts stay in the order written; only the answers move.
+        let mut prompt = el("simpleAssociableChoice", &[("identifier", &id), ("matchMax", "1")]);
+        if shuffled {
+            prompt = prompt.attr("fixed", "true");
+        }
+        prompt_set.push(prompt.add(text(str(field(p, "item_body")))));
         if let Some(a) = answers.get(&str(field(value, &str(field(p, "id"))))) {
             pairs.push(format!("{id} {a}"));
         }
     }
     q.body.push(
-        el("matchInteraction", &[("responseIdentifier", "RESPONSE"), ("shuffle", "false"), ("maxAssociations", &count)]).add(prompt_set).add(answer_set),
+        el("matchInteraction", &[("responseIdentifier", "RESPONSE"), ("shuffle", if shuffled { "true" } else { "false" }), ("maxAssociations", &count)]).add(prompt_set).add(answer_set),
     );
     pair_response(q, &pairs, partial, points);
 }
@@ -705,8 +722,9 @@ fn formula_expr(n: &FormulaNode) -> std::result::Result<Node, String> {
 /// Writes a fill-in-the-blank question: each blank becomes a text entry
 /// or, for a dropdown, an inline choice, and earns an equal share of the
 /// points. Returns the blanks' IDs, which the question text must hold.
-fn blanks(q: &mut Parts, data: &Value, scoring: &[Value], points: f64, c: &mut Converter) -> std::result::Result<Vec<String>, ItemError> {
+fn blanks(q: &mut Parts, data: &Value, scoring: &[Value], points: f64, c: &mut Converter, props: &Value) -> std::result::Result<Vec<String>, ItemError> {
     let defs = list(field(data, "blanks"));
+    let shuffles = field(field(field(props, "shuffle_rules"), "blanks"), "children");
     let rules: BTreeMap<String, &Value> = scoring.iter().filter(|s| s.is_object()).map(|s| (str(field(s, "id")), s)).collect();
     let mut interactions = BTreeMap::new();
     let share = if defs.is_empty() { 0.0 } else { points / defs.len() as f64 };
@@ -719,7 +737,8 @@ fn blanks(q: &mut Parts, data: &Value, scoring: &[Value], points: f64, c: &mut C
         let mut cond = None;
         if str(field(d, "answer_type")) == "dropdown" {
             let mut ids = Identifiers::default();
-            let mut interaction = el("inlineChoiceInteraction", &[("responseIdentifier", &resp), ("shuffle", "false")]);
+            let shuffled = V2.get() && is_true(field(field(field(field(shuffles, &i.to_string()), "children"), "choices"), "shuffled"));
+            let mut interaction = el("inlineChoiceInteraction", &[("responseIdentifier", &resp), ("shuffle", if shuffled { "true" } else { "false" })]);
             for ch in list(field(d, "choices")) {
                 let label = plain(&str(field(ch, "item_body")));
                 let cid = blank_choice(i, ids.named("choice", &str(field(ch, "id")), &label));

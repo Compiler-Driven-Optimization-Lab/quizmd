@@ -13,15 +13,25 @@ pub struct Error {
     /// The 1-based line of the question or line at fault.
     pub line: Option<usize>,
     pub message: String,
+    /// The diagnostic code of the error, `""` when it has none of its own.
+    pub code: &'static str,
 }
 
 impl Error {
     pub fn new(message: impl Into<String>) -> Self {
-        Error { file: None, line: None, message: message.into() }
+        Error { file: None, line: None, message: message.into(), code: "" }
     }
 
     pub fn at(line: usize, message: impl Into<String>) -> Self {
-        Error { file: None, line: Some(line), message: message.into() }
+        Error { file: None, line: Some(line), message: message.into(), code: "" }
+    }
+
+    /// Sets the diagnostic code unless the error already has one.
+    pub fn coded(mut self, code: &'static str) -> Self {
+        if self.code.is_empty() {
+            self.code = code;
+        }
+        self
     }
 
     /// Sets the line unless the error already has one.

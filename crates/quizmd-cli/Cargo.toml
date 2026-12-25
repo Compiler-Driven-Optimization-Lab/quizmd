@@ -1,16 +1,30 @@
 [package]
 name = "quizmd-cli"
-description = "Command-line tool that turns text quizzes into QTI packages"
+description = "quizmd: quizzes written as text, checked and exported as QTI, HTML, Typst, LaTeX or JSON"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "../../README.md"
+
+# cargo binstall quizmd-cli: the archives the release workflow publishes.
+# Each holds one directory, quizmd-VERSION-TARGET, with the command in it.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/quizmd-{ version }/quizmd-{ version }-{ target }{ archive-suffix }"
+bin-dir = "quizmd-{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
 
 [[bin]]
 name = "quizmd"
 path = "src/main.rs"
 
 [dependencies]
-quizmd = { path = "../quizmd" }
+quizmd = { path = "../quizmd", version = "2.0.0" }
 clap = { version = "4", features = ["derive"] }
 serde_json = "1"
 

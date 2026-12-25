@@ -1,0 +1,7 @@
+/* plain: a page to read on a screen. */
+body { font: 16px/1.5 system-ui, sans-serif; color: #1a1a1a; }
+.total, .points, .fields, .choice-note { color: #555; }
+.total, .points { font-style: italic; }
+.note { background: #f0f0f0; }
+pre { background: #f6f6f6; }
+@media print { .note { background: none; } }

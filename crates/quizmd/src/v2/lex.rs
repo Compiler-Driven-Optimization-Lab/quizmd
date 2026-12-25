@@ -390,6 +390,7 @@ impl Lexer<'_> {
         let mut parts: Vec<Part> = Vec::new();
         let mut j = i + 1;
         let mut last = j;
+        let mut fenced: Option<String> = None;
         while j < lines.len() {
             let line = lines[j];
             if line.trim().is_empty() {
@@ -417,6 +418,24 @@ impl Lexer<'_> {
             }
             if n == 1 {
                 d.err(j + 1, "indent-one-column", "indent a continuation line by two spaces or more");
+            }
+            // A code block inside the text, fenced or indented, is as written.
+            let inner = line.trim_start();
+            match &fenced {
+                Some(delim) => {
+                    if fence_closes(inner, delim) {
+                        fenced = None;
+                    }
+                }
+                None => {
+                    if let Some((delim, _)) = fence_open(inner) {
+                        fenced = Some(delim);
+                    } else if n < column + 4 {
+                        if let Some(k) = KEYWORD.captures(inner).and_then(|c| KEYWORDS.iter().find(|k| k.1 == &c[1])) {
+                            d.err(j + 1, "keyword-indented", format!("{0}: is indented, so it would be text that students read and not a setting; start the line at the margin, or write {0}\\: if it is text", k.1));
+                        }
+                    }
+                }
             }
             parts.push(Part::Text(n, expand_tabs(line)));
             j += 1;

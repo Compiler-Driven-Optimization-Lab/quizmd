@@ -13,11 +13,14 @@ difference; `quizmd migrate` rewrites a 1.x file.
 1. A file is safe to compile from an untrusted source: nothing in it is
    executed, and no path leaves the root directory.
 2. Structure exists only at column 0 and in `[[...]]`. An indented line is
-   always text.
+   always text, and one that reads as a keyword line is an error
+   (`keyword-indented`), since its author meant a setting.
 3. A column-0 line that is not structure is an error, never text.
 4. Every fact has one spelling and one home. A few spellings people
    already type are read as aliases; `quizmd fmt` writes the canonical one.
-5. The same source, seed and major version give the same output bytes.
+5. The same source, options and version of quizmd give the same output
+   bytes. A later version may write a target differently, to correct what
+   an earlier one wrote; the release notes say when one does.
 6. Nothing is specific to one learning management system outside a
    namespace that names it (`canvas:` in front matter, `Canvas id:`, a
    `canvas-item` block).
@@ -86,14 +89,18 @@ Every line is one of:
 1. **blank**;
 2. **indented**: it starts with two or more columns of white space, and
    continues the text of the element above it. One column of indent is an
-   error (`indent-one-column`);
+   error (`indent-one-column`). So is an indented line that is a keyword
+   line but for its indent, such as `    Points: 2` under a question
+   (`keyword-indented`): it would be text that students read. Text that
+   really begins so is written with the colon escaped, `Points\: 2`; code
+   blocks, fenced or indented by four columns more, are not looked at;
 3. **a column-0 line**, which must be one of the following, decided by
    that line alone:
 
 | Line starts with | It is |
 |---|---|
 | `<!--` | a comment ([section 10](#10-comments)) |
-| `#` to `######`, then a space | a heading: a label for the reader, not exported (but see the title rule above) |
+| `#` to `######`, then a space | a heading. It ends the question above it and is in no export; headings are reserved for sections, so each is a warning (`heading-ignored`), but for the one that is the title (see the title rule above) |
 | three or more backticks or tildes | a code fence ([4.2](#42-text)) |
 | digits, `.`, white space | a question |
 | `*`, one letter, `)`, white space | the correct choice |
@@ -200,7 +207,7 @@ of them (`mixed-answers`) and must have one (`no-response`).
 
 | Keyword | Meaning |
 |---|---|
-| `Feedback:` | directly after a choice or checkbox (blank lines, comments and that choice's `Credit:` line aside): feedback for that choice. Anywhere else: general feedback |
+| `Feedback:` | directly after a choice or checkbox (blank lines, comments and that choice's `Credit:` line aside): feedback for that choice. Directly after the question's own text, or in a question that has no choices: general feedback. Anywhere else in a question with choices it is an error (`feedback-position`), since it reads as either |
 | `General feedback:` | general feedback, wherever it is written |
 | `If correct:` | shown on a correct answer |
 | `If incorrect:` | shown on an incorrect answer |
@@ -394,8 +401,11 @@ Two or more `Order:` lines, written in the correct order. Each is a block.
 ## 7. Blanks
 
 `[[...]]` in question text makes a blank. It is not looked for in code
-spans, code blocks, math or comments. `\[[` is a literal `[[`. A blank ends
-at the first `]]` that is not followed by another `]`.
+spans, code blocks (fenced, or indented by four columns after a blank
+line), math or comments. `\[[` is a literal `[[`. A blank ends at the
+first `]]` that is not followed by another `]`. A `[[` that directly
+follows a letter or a digit, as the index in `m[[1]]` does, is an error
+(`blank-in-word`): put a space before a blank, or write `\[[`.
 
 | Form | Accepts |
 |---|---|
@@ -407,9 +417,14 @@ at the first `]]` that is not followed by another `]`.
 | `[[regex: p]]` | a regular expression, taken as written |
 | `[[select: *LRU \| FIFO]]` | a dropdown; two or more options, exactly one marked `*` |
 
-A mode is one of those words, a colon and a space. Any other `word:` is
-part of the answer, unless it is one edit from a mode word, which is an
-error (`blank-mode`). In a blank `\|` is a literal bar. An empty blank or
+A mode is one of those words and a colon; the space after it may be left
+out. Any other single word followed by a colon and a space is an error
+(`blank-mode`), so that a mistyped or imagined mode (`[[numeric: 5]]`) is
+not taken for an answer that no student would type; an answer that really
+begins so is written `[[exact: Note: 3]]`. A colon with no space after it
+is part of the answer: `[[std::move]]`, `[[a:b]]`. An alternative that
+begins with `*` is an error (`blank-select`), as it is a dropdown without
+its `select:`. In a blank `\|` is a literal bar. An empty blank or
 alternative is an error (`blank-empty`). A question with blanks takes no
 other answer lines.
 
@@ -508,9 +523,12 @@ other template syntax, and question text is never substituted.
 
 ## 13. The project file
 
-`quizmd.toml` marks the root directory. Every key is optional.
+`quizmd.toml` marks the root directory. Every key is optional. An unknown
+key is an error.
 
 ```toml
+quizmd = "2.0"
+
 [vars]
 due = "2026-12-10T23:59:00-07:00"
 
@@ -520,7 +538,29 @@ base_url = "https://canvas.example.edu"
 
 [canvas.files]
 diagram = "/courses/1/files/9/preview"
+
+[export]
+style = "exam"
+
+[export.fields]
+course = "CMPUT 229"
+term = "Winter 2027"
+
+[export.html]
+css = "style/quiz.css"
+
+[export.typst]
+template = "style/exam.typ"
 ```
+
+`quizmd` is the version of the format the project is written for, as
+`"major.minor"`. A project written for a later minor version than the
+tool at hand, or for another major version, is refused with that reason,
+before any of its keys is read: a key that 2.1 adds then says so in 2.0
+instead of being called unknown.
+
+`[export]` is how the `html`, `typst` and `latex` targets look
+([section 15](#15-export)); its paths are from the root.
 
 `[canvas.files]` gives the addresses of `file:name` links, and
 `course_id` the course of `page:slug` links; both link forms are Canvas's.
@@ -531,12 +571,16 @@ Command-line options override the file.
 A diagnostic has a code (the names in this document), a severity
 (`error` or `warning`), a file, a line and a message. All the errors of a
 file are reported in one run; after an error the parser resumes at the
-next question line. `--message-format json` prints one JSON object per
+next question line. A file that parses is then compiled, and that goes on
+past a mistake too: every setting of the front matter and every text of
+every question that cannot be compiled is reported (`link` for a link or
+image that does not resolve, `blank-misplaced`, `distractor-is-answer`,
+`formula-no-value`, `template`, `front-matter`). `--message-format json` prints one JSON object per
 line with those fields.
 
 Warnings: `choice-letters` (letters not a, b, c in order),
 `numeric-looking-answer` (every `Answer:` is a number: "did you mean
-`= 42`?"), `formula-variable-unused-in-text`, `image-alt` (an image with no
+`= 42`?"), `formula-variable-unused-in-text`, `heading-ignored`, `image-alt` (an image with no
 alternative text), `points-mismatch` (`canvas.points_possible` differs from
 the sum).
 
@@ -554,7 +598,24 @@ the sum).
 | `typst`, `latex` | a paper exam |
 
 `html`, `typst` and `latex` take `--solutions`, which adds the answers,
-feedback and solutions.
+feedback and solutions, and these, each of which `[export]` in the
+project file can also set:
+
+| Option | Does |
+|---|---|
+| `--style plain\|exam\|compact` | the built-in look: a page to read; a paper to sit, with the course above the title, a line for a name and each question's points at the right; or as much on a page as reads well |
+| `--field name=value` | a field of the heading: `course`, `term`, `date`, `instructor`, `version`. A name is lower-case letters and hyphens; a template of one's own may use any |
+| `--seed N` | shuffles what the quiz says is shuffled (the choices and dropdown options of a question whose `Shuffle:` is on, by its own line or by `shuffle_answers`), the same way for the same `N`, in the paper and in its answer key. `N` is also the `version` field, unless one is given. Without it, everything stands in the order written |
+| `--template FILE` | a template in place of the style's. `quizmd template --to html\|css\|typst\|latex [--style S]` prints the built-in one, whose opening comments say what an export gives it and what it must define |
+| `--css FILE` | `html` only: a stylesheet added after the style's own |
+
+A template is the whole of how a target looks. The HTML one is a page
+with places written `{{name}}`: `title`, `style`, `head`, `class`,
+`header`, `body` and `field.NAME`; any other is an error (`template`). The
+Typst and LaTeX ones define the functions and commands that the exported
+quiz calls (`quiz-question`, `quiz-choices`, `\quizheader`, ...). A
+template is trusted as the command line is: it is the author's own file,
+not part of a quiz.
 
 These three show the quiz as a student would read it on paper. Blanks are
 ruled lines; a formula question shows its first generated variant; the
@@ -588,6 +649,19 @@ the item, the construct and the target; the rest is written. `--strict`
 makes any such warning, an omission or an approximation, fail the export
 with nothing written. The total a target states is the total of what it
 writes: a target that leaves pools out does not count them.
+
+**What every target carries.** A question's `Shuffle:` and the quiz's
+`shuffle_answers` are written wherever the target has a place for them:
+per question in both QTI targets (in QTI 2.1 a matching question shuffles
+its answers and keeps its prompts in order), in `canvas-yaml` and in
+`json`; the paper targets apply them with `--seed`. In QTI 2.1,
+`allow_backtracking: false` is `navigationMode="linear"` and
+`one_question_at_a_time: true` is `submissionMode="individual"`.
+
+**Identifiers.** In the QTI targets a question with a `Key:` is named by
+its key, and so are its choices: it stays the same item when questions
+are added, removed or moved around it, and when its text is reworded. A
+question without one is named by its place in the quiz.
 
 | Construct | qti-1.2 | qti-2.1 | html, typst, latex |
 |---|---|---|---|

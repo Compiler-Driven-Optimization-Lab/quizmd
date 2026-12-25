@@ -66,7 +66,8 @@ pub(crate) fn export(f: &File, options: &Options) -> Result<Package> {
     };
     for (i, it) in f.items.iter().enumerate() {
         let mut c = Ctx { base: base.as_ref(), package: &mut p, location: format!("item {}", i + 1) };
-        let id = hash_id(&format!("{ident}\0{i}"));
+        // A keyed question keeps its identifier wherever it stands.
+        let id = if it.key.is_empty() { hash_id(&format!("{ident}\0{i}")) } else { hash_id(&format!("{ident}\0key\0{}", it.key)) };
         let item = match it.entry_type.as_str() {
             "BankEntry" => {
                 c.warn(Code::BankEntryOmitted, "left out an item bank entry, whose questions are in a bank the export cannot read".into());

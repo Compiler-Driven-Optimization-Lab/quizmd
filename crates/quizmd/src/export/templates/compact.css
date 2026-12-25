@@ -1,0 +1,15 @@
+/* compact: as much on a page as reads well. */
+body { font: 13px/1.35 system-ui, sans-serif; color: #111; max-width: 60rem; margin: 1rem auto; }
+.quiz-header h1 { font-size: 1.3rem; display: inline; margin-right: .6rem; }
+.total, .fields { display: inline; color: #555; margin-right: .6rem; }
+.question, .text, .pool-note { margin: .8rem 0; }
+.question p { margin: .2rem 0; }
+.head { display: inline; }
+.head + p { display: inline; }
+.points { color: #555; font-size: .9em; margin-right: .4rem; }
+.choices { margin: .2rem 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); column-gap: 1rem; }
+.choices li { margin: .1rem 0; }
+.line { height: 1.4rem; }
+.note { background: #f3f3f3; padding: .2rem .6rem; margin: .3rem 0; }
+pre { background: #f6f6f6; padding: .3rem; }
+@page { margin: 1.2cm; }

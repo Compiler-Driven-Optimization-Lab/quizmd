@@ -1,0 +1,27 @@
+/* What every style shares: the parts of a quiz. */
+body { margin: 2rem auto; padding: 0 1rem; max-width: 46rem; }
+.quiz-header h1 { margin: 0; }
+.fields { margin: 0; }
+.field + .field::before { content: " · "; }
+.student { display: none; }
+.question, .text, .pool-note { margin: 1.6rem 0; }
+.question { break-inside: avoid; }
+.head { margin: 0 0 .4rem; }
+.number { font-weight: 700; margin-right: .4rem; }
+.choices { list-style: none; padding-left: .5rem; }
+.choices li { display: flex; gap: .6rem; margin: .35rem 0; }
+.choices p, .list p, .note p:last-child { margin: 0; }
+.note > p:first-of-type { display: inline; }
+.mark { flex: none; width: 1rem; text-align: center; }
+.correct { font-weight: 600; }
+.blank { display: inline-block; min-width: 6rem; border-bottom: 1px solid currentColor; text-align: center; }
+.line { border-bottom: 1px solid #999; height: 2rem; }
+.note { border-left: 3px solid #888; padding: .4rem .8rem; margin: .5rem 0; }
+.choice-note { font-size: .9em; }
+.pool { border: 1px dashed #999; padding: 0 1rem; margin: 1.6rem 0; }
+.text { border-left: 3px solid #ccc; padding-left: 1rem; }
+pre { padding: .6rem; overflow-x: auto; }
+table { border-collapse: collapse; }
+td, th { border: 1px solid #bbb; padding: .2rem .5rem; }
+img { max-width: 100%; }
+@media print { body { margin: 0; max-width: none; } }

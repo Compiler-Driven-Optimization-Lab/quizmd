@@ -88,7 +88,11 @@ pub struct Item {
     pub entry: Map<String, Value>,
     /// The index of the pool the item is a member of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pool: Option<usize>,
+    pub pool: Option<usize>,    /// The question's `Key:` in a 2.0 quiz. An item with one is named by
+    /// it in a package, so that it is the same item after questions are
+    /// added or moved around it.
+    #[serde(skip)]
+    pub key: String,
 }
 
 /// Reads a string field that YAML may have typed as a number.

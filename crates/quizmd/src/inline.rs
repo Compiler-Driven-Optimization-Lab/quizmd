@@ -16,7 +16,18 @@ pub(crate) struct Span {
     pub math: bool,
     /// The inner text.
     pub text: String,
+    /// Whether a blank directly follows a letter or a digit, as the index
+    /// in `m[[1]]` does.
+    pub glued: bool,
 }
+
+thread_local! {
+    /// Whether text indented as a code block is left alone, as 2.0 has
+    /// it. The 1.x syntax reads math and blanks there, as its reference does.
+    pub(crate) static INDENTED_CODE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+static LIST_ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)").unwrap());
 
 /// A placeholder survives Markdown untouched; `restore` swaps it back.
 fn placeholder(i: usize) -> String {
@@ -31,8 +42,33 @@ pub(crate) fn protect(md: &str) -> (String, Vec<Span>) {
     let mut out: Vec<u8> = Vec::with_capacity(md.len());
     let mut spans = Vec::new();
     let mut fence = String::new();
+    // An indented code block: four columns or more, after a blank line,
+    // and not inside a list, where such a line continues an item.
+    let skip_code = INDENTED_CODE.get();
+    let (mut after_blank, mut in_code, mut in_list) = (true, false, false);
     for line in md.split_inclusive('\n') {
         let trimmed = line.trim_start_matches([' ', '\t']);
+        if skip_code && fence.is_empty() {
+            let columns = crate::v2::lex::expand_tabs(line).chars().take_while(|c| *c == ' ').count();
+            if trimmed.trim().is_empty() {
+                after_blank = true;
+                out.extend_from_slice(line.as_bytes());
+                continue;
+            }
+            if columns >= 4 && !in_list && (after_blank || in_code) {
+                in_code = true;
+                after_blank = false;
+                out.extend_from_slice(line.as_bytes());
+                continue;
+            }
+            in_code = false;
+            if LIST_ITEM.is_match(trimmed) {
+                in_list = true;
+            } else if columns == 0 && after_blank {
+                in_list = false;
+            }
+            after_blank = false;
+        }
         if !fence.is_empty() {
             out.extend_from_slice(line.as_bytes());
             let mark = fence.chars().next().expect("non-empty");
@@ -72,8 +108,9 @@ fn run_len(s: &[u8], c: u8) -> usize {
 
 fn scan_line(line: &[u8], out: &mut Vec<u8>, spans: &mut Vec<Span>) {
     let mut add = |out: &mut Vec<u8>, math: bool, text: &[u8]| {
+        let glued = !math && out.last().is_some_and(|c| c.is_ascii_alphanumeric() || *c >= 0x80);
         out.extend_from_slice(placeholder(spans.len()).as_bytes());
-        spans.push(Span { math, text: String::from_utf8_lossy(text).into_owned() });
+        spans.push(Span { math, text: String::from_utf8_lossy(text).into_owned(), glued });
     };
     let mut i = 0;
     while i < line.len() {
@@ -321,7 +358,13 @@ pub(crate) fn parse_blank2(text: &str) -> std::result::Result<Blank, (&'static s
     if text.is_empty() {
         return Err(("blank-empty", r"an empty [[ ]] blank; write the answer inside, or \[[ for a literal [[".into()));
     }
-    let mode = text.split_once(':').filter(|(_, rest)| rest.is_empty() || rest.starts_with(' ')).map(|(p, rest)| (p.trim(), rest.trim()));
+    // A mode is named before a colon. A known one needs no space after
+    // it; any other word is a mode only with the space, so that an
+    // answer such as std::move or a:b is itself.
+    let mode = text
+        .split_once(':')
+        .filter(|(p, rest)| rest.is_empty() || rest.starts_with(' ') || (BLANK_MODES.contains(&p.split_whitespace().next().unwrap_or("")) && !rest.starts_with(':')))
+        .map(|(p, rest)| (p.trim(), rest.trim()));
     if let Some((p, rest)) = mode {
         let word = p.split_whitespace().next().unwrap_or("");
         let known = BLANK_MODES.contains(&word) && (p == word || word == "close");
@@ -364,12 +407,17 @@ pub(crate) fn parse_blank2(text: &str) -> std::result::Result<Blank, (&'static s
         }
         let single = !p.is_empty() && p.chars().all(|c| c.is_ascii_alphabetic());
         if single {
-            if let Some(m) = BLANK_MODES.iter().find(|m| crate::diag::distance(&p.to_lowercase(), m) <= 1) {
-                return Err(("blank-mode", format!("[[{text}]]: {p}: is not a mode; did you mean {m}:? (write [[exact: {text}]] if the answer really starts with {p}:)")));
-            }
+            let hint = match BLANK_MODES.iter().find(|m| crate::diag::distance(&p.to_lowercase(), m) <= 1) {
+                Some(m) => format!("did you mean {m}:?"),
+                None => format!("the modes are {}", BLANK_MODES.join(", ")),
+            };
+            return Err(("blank-mode", format!("[[{text}]]: {p}: is not a mode; {hint} (write [[exact: {text}]] if the answer really starts with {p}:)")));
         }
     }
     let answers = split_bars(text);
+    if answers.len() > 1 && answers.iter().any(|a| a.starts_with('*')) {
+        return Err(("blank-select", format!(r"[[{text}]] marks an alternative with *, as a dropdown does; write [[select: {text}]] for a dropdown, or \* for an answer that starts with a star")));
+    }
     if answers.iter().any(|a| a.is_empty()) {
         return Err(("blank-empty", format!(r"[[{text}]] has an empty alternative; write \| for a literal bar")));
     }

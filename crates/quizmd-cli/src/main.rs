@@ -84,9 +84,8 @@ the QTI formats.")]
         /// Fail, writing nothing, if anything has to be left out or approximated
         #[arg(long)]
         strict: bool,
-        /// With html, typst and latex: show the answers, feedback and solutions
-        #[arg(long)]
-        solutions: bool,
+        #[command(flatten)]
+        look: Look,
         /// With the QTI formats: make relative links absolute under this address
         #[arg(long, value_name = "URL")]
         base_url: Option<String>,
@@ -128,6 +127,71 @@ Without --write, the migrated file is printed.")]
     },
     /// Print the JSON Schema of what `export --to json` writes
     Schema,
+    /// Print a built-in template or stylesheet, to start your own from
+    #[command(long_about = "Print a built-in template or stylesheet, to start your own from.\n\n\
+Save it, change it, and name it with export's --template (or --css), or in quizmd.toml under \
+[export.html], [export.typst] or [export.latex]. The comments at its top say what the exported quiz \
+gives it and what it must define.")]
+    Template {
+        /// What to print: the html page, its css, or the typst or latex template
+        #[arg(long, value_name = "FORMAT")]
+        to: TemplateOf,
+        /// The built-in style to print it in
+        #[arg(long, value_name = "STYLE", default_value = "plain")]
+        style: StyleName,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum TemplateOf {
+    Html,
+    Css,
+    Typst,
+    Latex,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum StyleName {
+    /// A page to read
+    Plain,
+    /// A paper to sit: course, a line for a name, points at the right
+    Exam,
+    /// As much on a page as reads well
+    Compact,
+}
+
+impl StyleName {
+    fn style(self) -> export::Style {
+        match self {
+            StyleName::Plain => export::Style::Plain,
+            StyleName::Exam => export::Style::Exam,
+            StyleName::Compact => export::Style::Compact,
+        }
+    }
+}
+
+/// How the html, typst and latex formats look. Each of these can also be
+/// set for a whole project, under [export] in quizmd.toml.
+#[derive(Args)]
+struct Look {
+    /// Show the answers, feedback and solutions
+    #[arg(long, help_heading = "Presentation (html, typst, latex)")]
+    solutions: bool,
+    /// The built-in style
+    #[arg(long, value_name = "STYLE", help_heading = "Presentation (html, typst, latex)")]
+    style: Option<StyleName>,
+    /// A template of your own in place of the style's (see `quizmd template`)
+    #[arg(long, value_name = "FILE", help_heading = "Presentation (html, typst, latex)")]
+    template: Option<PathBuf>,
+    /// With html: a stylesheet added after the style's own
+    #[arg(long, value_name = "FILE", help_heading = "Presentation (html, typst, latex)")]
+    css: Option<PathBuf>,
+    /// Shuffle what the quiz shuffles, the same way for the same number; it is also the paper's version
+    #[arg(long, value_name = "N", help_heading = "Presentation (html, typst, latex)")]
+    seed: Option<u64>,
+    /// A field of the heading: course, term, date, instructor, version; may be repeated
+    #[arg(long = "field", value_name = "NAME=VALUE", help_heading = "Presentation (html, typst, latex)")]
+    fields: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -196,6 +260,9 @@ struct Place {
     path: String,
     options: Options,
     base_url: String,
+    root: PathBuf,
+    /// What the project file says about how exports look.
+    export: quizmd::project::Export,
 }
 
 impl Common {
@@ -232,7 +299,7 @@ impl Common {
         }
         let question_file = quizmd::is_question_file(&path);
         let options = Options { question_file, project_vars: project.vars(), cli_vars, ..Default::default() };
-        Ok(Place { renderer, path, options, base_url: project.canvas.base_url.clone() })
+        Ok(Place { renderer, path, options, base_url: project.canvas.base_url.clone(), root, export: project.export.clone() })
     }
 
     fn report(&self, diagnostics: &[Diagnostic], to_stdout: bool) {
@@ -293,17 +360,65 @@ fn compile(file: &Path, common: &Common, place: &Place) -> Run<Option<(File, Opt
         let Some(loaded) = common.load(file, place, false)? else { return Ok(None) };
         (loaded.quiz.clone(), Some(loaded.quiz))
     };
-    match quizmd::build(quiz, &place.renderer) {
+    match quizmd::build_all(quiz, &place.renderer, &file.display().to_string()) {
         Ok(f) => Ok(Some((f, parsed))),
-        Err(e) => {
-            common.report(&[diagnostic(file, Severity::Error, "compile", e.to_string())], false);
+        Err(errors) => {
+            common.report(&errors, false);
             Ok(None)
         }
     }
 }
 
-fn export_quiz(quiz: &Path, to: Target, output: Option<&Path>, strict: bool, solutions: bool, base_url: Option<String>, common: &Common) -> Run<bool> {
+/// The look of an export: the command line over the project file.
+fn look_options(to: Target, look: &Look, place: &Place) -> Run<export::Options> {
+    let project = &place.export;
+    let style = match (look.style, &project.style) {
+        (Some(s), _) => s.style(),
+        (None, Some(name)) => export::Style::parse(name)
+            .ok_or_else(|| Fatal(format!("quizmd.toml: export.style is one of {}, not {name:?}", export::Style::NAMES.join(", "))))?,
+        (None, None) => export::Style::default(),
+    };
+    let own = match to {
+        Target::Html => &project.html,
+        Target::Typst => &project.typst,
+        _ => &project.latex,
+    };
+    // A path in the project file is from the root; one on the command line is as typed.
+    let file = |cli: &Option<PathBuf>, project: &Option<String>| -> Run<Option<String>> {
+        match (cli, project) {
+            (Some(path), _) => read(path).map(Some),
+            (None, Some(path)) => read(&place.root.join(path.trim_start_matches('/'))).map(Some),
+            (None, None) => Ok(None),
+        }
+    };
+    if look.css.is_some() && to != Target::Html {
+        return Err(Fatal(format!("--css is for --to html, not {}", to.name())));
+    }
+    let mut fields: BTreeMap<String, String> = project
+        .fields
+        .iter()
+        .map(|(k, v)| (k.clone(), v.as_str().map(String::from).unwrap_or_else(|| v.to_string())))
+        .collect();
+    fields.extend(pairs("field", &look.fields)?);
+    if let Some(name) = fields.keys().find(|k| !export::field_name(k)) {
+        return Err(Fatal(format!("a field's name is lower-case letters and hyphens, not {name:?}")));
+    }
+    Ok(export::Options {
+        solutions: look.solutions,
+        seed: look.seed,
+        style,
+        template: file(&look.template, &own.template)?,
+        css: if to == Target::Html { file(&look.css, &own.css)? } else { None },
+        fields,
+    })
+}
+
+fn export_quiz(quiz: &Path, to: Target, output: Option<&Path>, strict: bool, look: &Look, base_url: Option<String>, common: &Common) -> Run<bool> {
     let place = common.place(quiz)?;
+    let shown = matches!(to, Target::Html | Target::Typst | Target::Latex);
+    if !shown && (look.solutions || look.style.is_some() || look.template.is_some() || look.css.is_some() || look.seed.is_some() || !look.fields.is_empty()) {
+        return Err(Fatal(format!("--solutions, --style, --template, --css, --seed and --field are for --to html, typst and latex, not {}", to.name())));
+    }
     let Some((file, parsed)) = compile(quiz, common, &place)? else { return Ok(false) };
     let warnings = |list: &[qti::Diagnostic]| -> Vec<Diagnostic> {
         list.iter().map(|d| diagnostic(quiz, Severity::Warning, d.code.name(), d.to_string())).collect()
@@ -349,9 +464,9 @@ fn export_quiz(quiz: &Path, to: Target, output: Option<&Path>, strict: bool, sol
             };
             let out = match to {
                 Target::Json => export::json(&parsed).map(|text| export::Output { text, omitted: Vec::new() }),
-                Target::Html => export::html(&parsed, &place.renderer, solutions),
-                Target::Typst => export::paper(&parsed, export::Paper::Typst, solutions),
-                _ => export::paper(&parsed, export::Paper::Latex, solutions),
+                Target::Html => export::html(&parsed, &place.renderer, &look_options(to, look, &place)?),
+                Target::Typst => export::paper(&parsed, export::Paper::Typst, &look_options(to, look, &place)?),
+                _ => export::paper(&parsed, export::Paper::Latex, &look_options(to, look, &place)?),
             };
             // A mistake in the quiz that only this format meets is still
             // a mistake in the quiz: exit 1, with the file named.
@@ -387,13 +502,20 @@ fn check(file: &Path, common: &Common) -> Run<bool> {
         } else {
             quizmd::parse(&src)
         };
-        return match quiz.and_then(|q| quizmd::build(q, &place.renderer)) {
+        let quiz = match quiz {
+            Ok(q) => q,
+            Err(e) => {
+                common.report(&[diagnostic(file, Severity::Error, "syntax-1", e.to_string())], true);
+                return Ok(false);
+            }
+        };
+        return match quizmd::build_all(quiz, &place.renderer, &file.display().to_string()) {
             Ok(f) => {
                 eprintln!("{}: ok ({} items)", file.display(), f.items.len());
                 Ok(true)
             }
-            Err(e) => {
-                common.report(&[diagnostic(file, Severity::Error, "syntax-1", e.to_string())], true);
+            Err(errors) => {
+                common.report(&errors, true);
                 Ok(false)
             }
         };
@@ -406,8 +528,8 @@ fn check(file: &Path, common: &Common) -> Run<bool> {
     if place.options.question_file {
         quiz.title = place.path.clone();
     }
-    if let Err(e) = quizmd::build(quiz, &place.renderer) {
-        common.report(&[diagnostic(file, Severity::Error, "compile", e.to_string())], true);
+    if let Err(errors) = quizmd::build_all(quiz, &place.renderer, &file.display().to_string()) {
+        common.report(&errors, true);
         return Ok(false);
     }
     eprintln!("{}: ok ({questions} item{}, {points} point{})", file.display(), if questions == 1 { "" } else { "s" }, if points == 1.0 { "" } else { "s" });
@@ -416,7 +538,7 @@ fn check(file: &Path, common: &Common) -> Run<bool> {
 
 fn run(cli: Cli) -> Run<bool> {
     match cli.command {
-        Command::Export { quiz, to, output, strict, solutions, base_url, common } => export_quiz(&quiz, to, output.as_deref(), strict, solutions, base_url, &common),
+        Command::Export { quiz, to, output, strict, look, base_url, common } => export_quiz(&quiz, to, output.as_deref(), strict, &look, base_url, &common),
         Command::Check { paths, common } => {
             let mut ok = true;
             for file in &paths {
@@ -478,6 +600,17 @@ fn run(cli: Cli) -> Run<bool> {
         }
         Command::Schema => {
             println!("{}", export::schema());
+            Ok(true)
+        }
+        Command::Template { to, style } => {
+            let style = style.style();
+            let text = match to {
+                TemplateOf::Html => export::template(export::Format::Html, style),
+                TemplateOf::Css => export::css(style),
+                TemplateOf::Typst => export::template(export::Format::Typst, style),
+                TemplateOf::Latex => export::template(export::Format::Latex, style),
+            };
+            print!("{text}");
             Ok(true)
         }
     }

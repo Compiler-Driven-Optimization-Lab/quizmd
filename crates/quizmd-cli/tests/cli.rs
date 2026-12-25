@@ -84,7 +84,11 @@ fn export_writes_packages_and_strict_refuses() {
     // A package is not written to a terminal or a pipe.
     assert_eq!(quizmd(dir.path(), &["export", "q.quiz.md", "--to", "qti-2.1"]).status.code(), Some(2));
     for format in ["html", "typst", "latex", "canvas-yaml"] {
+        // How a format looks is asked only of the formats that are looked at.
+        let shown = format != "canvas-yaml";
         let out = quizmd(dir.path(), &["export", "q.quiz.md", "--to", format, "--solutions"]);
+        assert_eq!(out.status.code(), Some(if shown { 0 } else { 2 }), "{format}: {}", text(&out.stderr));
+        let out = quizmd(dir.path(), &["export", "q.quiz.md", "--to", format]);
         assert_eq!(out.status.code(), Some(0), "{format}: {}", text(&out.stderr));
         assert!(text(&out.stdout).contains("Which level is closest to the core?"), "{format}");
     }
@@ -185,4 +189,51 @@ fn an_include_does_not_follow_a_link_out_of_the_root() {
     fs::remove_file(dir.path().join("root/bank/link.question.md")).unwrap();
     std::os::unix::fs::symlink(dir.path().join("root/real/r.question.md"), dir.path().join("root/bank/link.question.md")).unwrap();
     assert_eq!(quizmd(dir.path(), &["check", "root/q.quiz.md"]).status.code(), Some(0));
+}
+
+/// Compilation goes on past a mistake: every question's are reported.
+#[test]
+fn compile_errors_are_gathered() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.quiz.md", "---\ntitle: T\n---\n\n1.  See [x](file:nope)\n*a) x [[b]]\nb)  y\n\n2.  Fine\n*a) x\nb)  y\n\n3.  See [x](file:gone)\nAnswer: a\n");
+    let out = quizmd(dir.path(), &["check", "a.quiz.md"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    for want in ["a.quiz.md:5: error[link]", "a.quiz.md:5: error[blank-misplaced]", "a.quiz.md:13: error[link]"] {
+        assert!(err.contains(want), "{want} in {err}");
+    }
+}
+
+/// Styles, fields, a seed and templates, from the command line and from
+/// the project file.
+#[test]
+fn presentation() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "q.quiz.md", QUIZ);
+    write(dir.path(), "quizmd.toml", "quizmd = \"2.0\"\n[export]\nstyle = \"exam\"\n[export.fields]\ncourse = \"CS 101\"\n[export.html]\ncss = \"own.css\"\n");
+    write(dir.path(), "own.css", "h1 { color: teal }\n");
+    let out = quizmd(dir.path(), &["export", "q.quiz.md", "--to", "html", "--field", "term=Fall"]);
+    let html = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    for want in ["style-exam", "CS 101", "Fall", "color: teal"] {
+        assert!(html.contains(want), "{want}");
+    }
+    // The command line wins over the project file.
+    let out = quizmd(dir.path(), &["export", "q.quiz.md", "--to", "typst", "--style", "compact", "--seed", "3"]);
+    assert!(text(&out.stdout).contains("style: compact") && text(&out.stdout).contains("\"version\": \"3\""));
+    // A template printed, saved and named gives the same export.
+    for (format, file) in [("typst", "own.typ"), ("latex", "own.tex"), ("html", "own.html")] {
+        let template = quizmd(dir.path(), &["template", "--to", format, "--style", "exam"]);
+        assert_eq!(template.status.code(), Some(0));
+        fs::write(dir.path().join(file), &template.stdout).unwrap();
+        let built_in = quizmd(dir.path(), &["export", "q.quiz.md", "--to", format]);
+        let own = quizmd(dir.path(), &["export", "q.quiz.md", "--to", format, "--template", file]);
+        assert_eq!(text(&built_in.stdout), text(&own.stdout), "{format}");
+    }
+    assert!(text(&quizmd(dir.path(), &["template", "--to", "css", "--style", "exam"]).stdout).contains(".student"));
+    // A project file for a later quizmd says so.
+    write(dir.path(), "quizmd.toml", "quizmd = \"2.9\"\nnew_key = 1\n");
+    let out = quizmd(dir.path(), &["check", "q.quiz.md"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(text(&out.stderr).contains("written for quizmd 2.9"), "{}", text(&out.stderr));
 }

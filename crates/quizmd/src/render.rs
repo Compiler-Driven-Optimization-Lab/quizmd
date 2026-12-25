@@ -147,7 +147,7 @@ impl MarkdownRenderer {
             self.walk(n, dir, &mut err);
         }
         match err {
-            Some(e) => Err(Error::new(e)),
+            Some(e) => Err(Error::new(e).coded("link")),
             None => Ok(html::render(&nodes)),
         }
     }

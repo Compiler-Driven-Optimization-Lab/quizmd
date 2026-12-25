@@ -201,6 +201,13 @@ struct Builder<'a> {
     description_line: usize,
     /// Whether a bad line was met since the last question line.
     poisoned: bool,
+    /// Whether the element at hand directly follows its question line.
+    first: bool,
+    was_first: bool,
+    /// The line of a Feedback: that is general but not first.
+    loose_feedback: Option<usize>,
+    /// The line of the heading that is the quiz's title.
+    title_line: usize,
 }
 
 /// Parses a 2.0 file. The quiz may be partial when `d` holds errors.
@@ -252,11 +259,16 @@ pub(crate) fn parse(src: &str, opts: &Options, d: &mut Diags) -> Quiz {
         used: Vec::new(),
         description_line: 0,
         poisoned: false,
+        first: false,
+        was_first: false,
+        loose_feedback: None,
+        title_line: 0,
     };
     let mut body = elements.iter().filter(|e| e.tok != Tok::Comment);
     if let Some(e) = body.next() {
         if e.tok == Tok::Heading && lines[e.line - 1].starts_with("# ") && b.quiz.title.is_empty() && !opts.question_file {
             b.quiz.title = e.text.clone();
+            b.title_line = e.line;
         }
     }
     for e in &elements {
@@ -542,8 +554,10 @@ impl Builder<'_> {
         let was_after_choice = self.after_choice;
         self.after_choice = false;
         let pool_head = self.pool_head;
+        let first = self.first;
         if !matches!(e.tok, Tok::Comment) {
             self.pool_head = false;
+            self.first = false;
         }
         match &e.tok {
             Tok::Comment => {
@@ -551,12 +565,18 @@ impl Builder<'_> {
                 self.pool_head = pool_head;
             }
             Tok::Bad => {}
-            Tok::Heading => self.finish(),
+            Tok::Heading => {
+                self.finish();
+                if line != self.title_line {
+                    self.d.warn(line, "heading-ignored", "headings are reserved for sections, which 2.0 does not have yet: this one is in no export (a Text: block is shown to students)");
+                }
+            }
             Tok::Question => {
                 if text.is_empty() {
                     self.d.err(line, "empty-text", "a question needs its text after the number");
                 }
                 self.start(line, text, None);
+                self.first = true;
             }
             Tok::CanvasItem => match serde_yaml_ng::from_str::<Item>(&text) {
                 Ok(item) => {
@@ -598,7 +618,10 @@ impl Builder<'_> {
                     }
                 }
             }
-            Tok::Kw(k) => self.keyword(*k, line, text, was_after_choice, pool_head),
+            Tok::Kw(k) => {
+                self.was_first = first;
+                self.keyword(*k, line, text, was_after_choice, pool_head)
+            }
         }
     }
 
@@ -930,6 +953,9 @@ impl Builder<'_> {
                         q!().choices[i].feedback = text;
                     }
                 } else {
+                    if !self.was_first {
+                        self.loose_feedback = Some(line);
+                    }
                     self.general_feedback(line, text);
                 }
             }
@@ -957,6 +983,7 @@ impl Builder<'_> {
         let letters = std::mem::take(&mut self.letters);
         self.choice_feedback.clear();
         self.after_choice = false;
+        let loose_feedback = self.loose_feedback.take();
         if !self.open || self.poisoned {
             self.open = false;
             return;
@@ -968,15 +995,25 @@ impl Builder<'_> {
         if matches!(q.kind, Some(QuestionType::Stimulus | QuestionType::Verbatim | QuestionType::Include)) {
             return;
         }
+        // Feedback: belongs to the choice above it, or to the question when
+        // it comes first. Anywhere else among choices, which is it?
+        if let Some(at) = loose_feedback.filter(|_| !q.choices.is_empty()) {
+            d.err(at, "feedback-position", "Feedback: here follows neither a choice nor the question line; write General feedback: for the question's, or move it under its choice");
+        }
         let mut blanks_ok = true;
         let blanks = find_blanks(&q.text);
         for b in &blanks {
-            if let Err((code, msg)) = parse_blank2(&b.text) {
+            if b.glued {
+                d.err(line, "blank-in-word", format!(r"[[{0}]] directly follows a letter or digit, as an index does; write \[[{0}]] for the brackets themselves, or put a space before a blank", b.text));
+                blanks_ok = false;
+            } else if let Err((code, msg)) = parse_blank2(&b.text) {
                 d.err(line, code, msg);
                 blanks_ok = false;
             }
         }
-        if !blanks.is_empty() {
+        // A blank that is an index by mistake does not also make the
+        // question a fill-in-blanks one.
+        if blanks.iter().any(|b| !b.glued) {
             match q.kind {
                 Some(k) => d.err(line, "mixed-answers", format!("a question with [[blanks]] takes no other answer lines; this one is also {}", type_name(k))),
                 None => q.kind = Some(QuestionType::Fill),

@@ -35,7 +35,8 @@ compile() { # quiz, name
             local ext=tex; [ $format = typst ] && ext=typ
             # Beside the quiz, so that the images it names are found.
             local src=$dir/.paper-$base.$ext
-            if ! "$bin" export "$quiz" --to $format $key --var due=2026-12-10T23:59:00-07:00 --file diagram=img/x.png -o "$src" 2>"$out/$base.$format.err"; then
+            # shellcheck disable=SC2086
+            if ! "$bin" export "$quiz" --to $format $key ${extra:-} --var due=2026-12-10T23:59:00-07:00 --file diagram=img/x.png -o "$src" 2>"$out/$base.$format.err"; then
                 echo "EXPORT FAILED $base $format"; cat "$out/$base.$format.err"; status=1; continue
             fi
             if [ $format = typst ]; then
@@ -55,6 +56,13 @@ compile() { # quiz, name
 }
 for quiz in "$root"/tests/conformance/valid/*.quiz.md; do compile "$quiz" "$(basename "$quiz" .quiz.md)"; done
 for quiz in "$root"/examples/*/*.quiz.md; do compile "$quiz" "example-$(basename "$quiz" .quiz.md)"; done
+# Every built-in style, with a heading's fields and a shuffle.
+for style in exam compact; do
+    look="--style $style --seed 7 --field course=CS_101&{} --field term=Fall --field date=2026-12-10 --field instructor=A.B."
+    for quiz in "$root"/examples/*/*.quiz.md "$root"/tests/conformance/valid/types.quiz.md; do
+        extra=$look compile "$quiz" "$style-$(basename "$quiz" .quiz.md)"
+    done
+done
 for quiz in "$out"/migrated/*.quiz.md; do compile "$quiz" "migrated-$(basename "$quiz" .quiz.md)"; done
 rm -f "$out"/*.aux "$out"/*.out
 exit $status

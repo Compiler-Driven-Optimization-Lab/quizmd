@@ -360,7 +360,7 @@ fn export21_every_type() {
     p.zip(&mut buf).unwrap();
     let mut z = zip::ZipArchive::new(Cursor::new(buf.into_inner())).unwrap();
     assert_eq!(z.len(), 15);
-    assert_eq!(z.by_index(0).unwrap().name(), "imsmanifest.xml");
+    assert_eq!(z.by_index(0).unwrap().name().unwrap(), "imsmanifest.xml");
 }
 
 #[test]

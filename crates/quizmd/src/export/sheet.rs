@@ -5,7 +5,8 @@ use crate::compile::{build_formula, formula_seed};
 use crate::error::Result;
 use crate::gofmt::float;
 use crate::inline::{parse_blank2, protect, restore, BlankKind};
-use crate::parse::{NumericAnswer, Question, QuestionType, Quiz};
+use super::look::{Options, Shuffler};
+use crate::parse::{shuffles, NumericAnswer, Question, QuestionType, Quiz};
 use crate::render::dir_of;
 
 /// A blank is written between these two characters, which no text holds:
@@ -73,7 +74,7 @@ fn numeric(n: &NumericAnswer) -> String {
 
 /// The question text with each blank between the blank characters:
 /// empty, or holding its answer.
-fn with_blanks(text: &str, solutions: bool) -> String {
+fn with_blanks(text: &str, solutions: bool, mut shuffler: Option<Shuffler>) -> String {
     let (protected, spans) = protect(text);
     restore(&protected, &spans, |s| {
         if s.math {
@@ -81,7 +82,10 @@ fn with_blanks(text: &str, solutions: bool) -> String {
         }
         let shown = match parse_blank2(&s.text) {
             Ok(b) if b.kind == BlankKind::Select => {
-                let options: Vec<&str> = b.choices.iter().filter(|c| !solutions || c.correct).map(|c| c.text.as_str()).collect();
+                let mut options: Vec<&str> = b.choices.iter().filter(|c| !solutions || c.correct).map(|c| c.text.as_str()).collect();
+                if let Some(s) = shuffler.as_mut() {
+                    s.shuffle(&mut options);
+                }
                 options.join(" / ")
             }
             Ok(b) if solutions => match b.kind {
@@ -95,17 +99,25 @@ fn with_blanks(text: &str, solutions: bool) -> String {
     })
 }
 
-fn question(q: &Question, quiz: &Quiz, solutions: bool, omitted: &mut Vec<String>) -> Result<Option<Vec<Part>>> {
+fn question(q: &Question, index: usize, quiz: &Quiz, opts: &Options, omitted: &mut Vec<String>) -> Result<Option<Vec<Part>>> {
     use QuestionType::*;
+    let solutions = opts.solutions;
     let kind = q.kind.unwrap_or(Stimulus);
     let set = q.settings.clone().unwrap_or_default();
-    let mut text = with_blanks(&q.text, solutions);
+    // With a seed, what the quiz shuffles for each student is shuffled
+    // here, the same in the paper and in its answer key.
+    let shuffled = shuffles(&q.settings, quiz.options.get("shuffle answers").copied().unwrap_or(false));
+    let shuffler = || opts.seed.filter(|_| shuffled).map(|seed| Shuffler::new(seed, index));
+    let mut text = with_blanks(&q.text, solutions, shuffler());
     let mut parts = Vec::new();
     let answer = |text: String| Part::Note { label: "Answer", text };
     let mut after = Vec::new();
     match kind {
         Choice | Multi => {
-            let items = q.choices.iter().map(|c| ChoiceLine { text: c.text.clone(), correct: solutions && c.correct, note: if solutions { c.feedback.clone() } else { String::new() } }).collect();
+            let mut items: Vec<ChoiceLine> = q.choices.iter().map(|c| ChoiceLine { text: c.text.clone(), correct: solutions && c.correct, note: if solutions { c.feedback.clone() } else { String::new() } }).collect();
+            if let Some(mut s) = shuffler() {
+                s.shuffle(&mut items);
+            }
             after.push(Part::Choices { multiple: kind == Multi, items });
         }
         TrueFalse => {
@@ -221,12 +233,12 @@ fn question(q: &Question, quiz: &Quiz, solutions: bool, omitted: &mut Vec<String
     Ok(Some(parts))
 }
 
-pub(crate) fn sheet(quiz: &Quiz, solutions: bool) -> Result<Sheet> {
+pub(crate) fn sheet(quiz: &Quiz, opts: &Options) -> Result<Sheet> {
     let description = quiz.front.as_ref().and_then(|f| f.get("instructions")).and_then(|v| v.as_str()).map(String::from).unwrap_or_else(|| quiz.description.clone());
     let mut out = Sheet { title: quiz.title.clone(), description, points: crate::v2::total_points(quiz), blocks: Vec::new(), omitted: Vec::new() };
     let mut number = 0;
     let mut pool = None;
-    for q in &quiz.questions {
+    for (index, q) in quiz.questions.iter().enumerate() {
         if q.pool != pool {
             if pool.is_some() {
                 out.blocks.push(Block::PoolEnd);
@@ -249,7 +261,7 @@ pub(crate) fn sheet(quiz: &Quiz, solutions: bool) -> Result<Sheet> {
             out.blocks.push(Block::Text { title: q.title.clone(), body: q.text.clone(), dir });
             continue;
         }
-        let Some(parts) = question(q, quiz, solutions, &mut out.omitted).map_err(|e| e.on_line(q.line))? else { continue };
+        let Some(parts) = question(q, index, quiz, opts, &mut out.omitted).map_err(|e| e.on_line(q.line))? else { continue };
         number += 1;
         out.blocks.push(Block::Question { number, points: q.points, parts, dir });
     }
