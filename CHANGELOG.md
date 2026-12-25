@@ -3,7 +3,11 @@
 What each version of quizmd changed. A version that writes different bytes
 for the same quiz than the one before it says so under "Output".
 
-## Unreleased
+## 2.2.0
+
+The first version published; 2.0.0 and 2.1.0 were not released.
+
+- The licence is the WTFPL, version 2.
 
 - The language server highlights (semantic tokens), folds questions and
   pools, goes from an `Include:` line to its file and question, renames a

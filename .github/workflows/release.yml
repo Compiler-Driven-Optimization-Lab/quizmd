@@ -90,7 +90,7 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           mkdir "$NAME"
-          cp README.md docs/spec/quizmd-2.0.md "$NAME/"
+          cp README.md LICENSE docs/spec/quizmd-2.0.md "$NAME/"
           if [ "$RUNNER_OS" = Windows ]; then
             cp "target/$TARGET/release/quizmd.exe" "$NAME/"
             7z a "$NAME.zip" "$NAME" >/dev/null

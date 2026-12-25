@@ -142,4 +142,4 @@ Not yet stable, or not yet there:
 
 ## Licence
 
-MIT.
+[WTFPL](LICENSE), version 2.

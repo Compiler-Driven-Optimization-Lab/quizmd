@@ -1014,7 +1014,7 @@ dependencies = [
 
 [[package]]
 name = "quizmd"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "ammonia",
  "comrak",
@@ -1036,7 +1036,7 @@ dependencies = [
 
 [[package]]
 name = "quizmd-cli"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "clap",
  "lsp-server",

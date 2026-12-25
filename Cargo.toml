@@ -3,9 +3,9 @@ resolver = "2"
 members = ["crates/quizmd", "crates/quizmd-cli"]
 
 [workspace.package]
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
-license = "MIT"
+license = "WTFPL"
 # Where the releases are: cargo binstall downloads the command from here.
 repository = "https://github.com/Compiler-Driven-Optimization-Lab/quizmd"
 keywords = ["quiz", "qti", "canvas", "markdown", "exam"]
