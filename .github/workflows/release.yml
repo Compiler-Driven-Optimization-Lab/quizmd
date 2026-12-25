@@ -10,9 +10,13 @@ name: Release
 # secret CARGO_REGISTRY_TOKEN, the two crates are also published to
 # crates.io, which makes `cargo install quizmd-cli` and `cargo binstall
 # quizmd-cli` work without naming this repository.
+#
+# It can also be started by hand on a tag (gh workflow run Release --ref
+# quizmd-X.Y.Z), for when the push of a tag starts nothing.
 on:
   push:
     tags: ["quizmd-[0-9]+.[0-9]+.[0-9]+*"]
+  workflow_dispatch:
 
 permissions:
   contents: read

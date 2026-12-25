@@ -129,6 +129,12 @@ full: `quizmd-2.0.0`, `quizmd-2.1.0-rc.1`. Nothing shorter is accepted.
    git push origin quizmd-2.2.0
    ```
 
+If pushing the tag starts no run, start it by hand on the tag:
+
+```bash
+gh workflow run Release --ref quizmd-2.2.0
+```
+
 `.github/workflows/release.yml` then:
 
 1. refuses the tag unless it is the version in `Cargo.toml`, and unless
