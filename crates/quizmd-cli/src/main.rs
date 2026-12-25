@@ -273,7 +273,9 @@ impl Common {
         let (root, project) = match &self.root {
             Some(root) => {
                 let root = fs::canonicalize(root).map_err(|e| Fatal(format!("{}: {e}", root.display())))?;
-                let project = Project::find(&root)?.filter(|(at, _)| *at == root).map(|(_, p)| p).unwrap_or_default();
+                // Only the root's own project file: one above it is not this project's.
+                let file = root.join(quizmd::project::PROJECT_FILE);
+                let project = if file.is_file() { Project::parse(&read(&file)?).map_err(|e| Fatal(format!("{}: {}", file.display(), e.message)))? } else { Project::default() };
                 (root, project)
             }
             None if legacy => (std::env::current_dir()?, Project::default()),
@@ -410,6 +412,7 @@ fn look_options(to: Target, look: &Look, place: &Place) -> Run<export::Options> 
         template: file(&look.template, &own.template)?,
         css: if to == Target::Html { file(&look.css, &own.css)? } else { None },
         fields,
+        dir: Some(place.path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default()),
     })
 }
 
@@ -418,6 +421,12 @@ fn export_quiz(quiz: &Path, to: Target, output: Option<&Path>, strict: bool, loo
     let shown = matches!(to, Target::Html | Target::Typst | Target::Latex);
     if !shown && (look.solutions || look.style.is_some() || look.template.is_some() || look.css.is_some() || look.seed.is_some() || !look.fields.is_empty()) {
         return Err(Fatal(format!("--solutions, --style, --template, --css, --seed and --field are for --to html, typst and latex, not {}", to.name())));
+    }
+    if base_url.is_some() && !matches!(to, Target::Qti12 | Target::Qti21) {
+        return Err(Fatal(format!("--base-url is for the QTI formats, not {}", to.name())));
+    }
+    if place.options.question_file {
+        return Err(Fatal(format!("{} is a question file, which a quiz includes; export the quiz (quizmd check reads a question file on its own)", quiz.display())));
     }
     let Some((file, parsed)) = compile(quiz, common, &place)? else { return Ok(false) };
     let warnings = |list: &[qti::Diagnostic]| -> Vec<Diagnostic> {
@@ -473,7 +482,8 @@ fn export_quiz(quiz: &Path, to: Target, output: Option<&Path>, strict: bool, loo
             let out = match out {
                 Ok(out) => out,
                 Err(e) => {
-                    common.report(&[diagnostic(quiz, Severity::Error, "export", e.to_string())], false);
+                    let code = if e.code.is_empty() { "export" } else { e.code };
+                    common.report(&[diagnostic(quiz, Severity::Error, code, e.to_string())], false);
                     return Ok(false);
                 }
             };
@@ -511,7 +521,7 @@ fn check(file: &Path, common: &Common) -> Run<bool> {
         };
         return match quizmd::build_all(quiz, &place.renderer, &file.display().to_string()) {
             Ok(f) => {
-                eprintln!("{}: ok ({} items)", file.display(), f.items.len());
+                eprintln!("{}: ok ({} item{})", file.display(), f.items.len(), if f.items.len() == 1 { "" } else { "s" });
                 Ok(true)
             }
             Err(errors) => {

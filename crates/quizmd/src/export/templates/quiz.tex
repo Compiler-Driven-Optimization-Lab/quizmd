@@ -1,8 +1,10 @@
 % The exported quiz defines, above this template:
 %   \ifquizsolutions      true in an answer key
-%   \quizfield{name}      the text of a field: course, term, date,
-%                         instructor, version, and whatever else you pass
-%                         with --field (empty when it was not given)
+%   \quizfield@NAME       one macro for each field that is given: course,
+%                         term, date, instructor, version, and whatever
+%                         else you pass with --field. \quizfield{name}
+%                         and \quizwith, defined below, read them; keep
+%                         those two lines in a template of your own
 % and after it the document begins: the quiz, which uses the commands
 % defined here. Change what they draw as you like; keep their names and
 % arguments. This file is a preamble only: quizmd opens and closes the

@@ -116,7 +116,7 @@ fn read_front(lines: &[&str], d: &mut Diags) -> (Option<Map<String, Value>>, usi
             Ok(t) => toml_value(toml::Value::Table(t)),
             Err(e) => {
                 let line = e.span().map(|s| body[..s.start.min(body.len())].matches('\n').count() + 2).unwrap_or(1);
-                d.err(line, "front-matter-syntax", format!("TOML: {}", e.message()));
+                d.err(line, "front-matter-syntax", format!("TOML: {}", if e.message().trim().is_empty() { "a value is missing or cut short" } else { e.message() }).lines().next().unwrap_or("TOML").to_string());
                 return (None, end + 1);
             }
         }

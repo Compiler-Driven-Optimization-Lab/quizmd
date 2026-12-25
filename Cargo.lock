@@ -1014,6 +1014,7 @@ dependencies = [
  "quizmd",
  "serde_json",
  "tempfile",
+ "zip",
 ]
 
 [[package]]

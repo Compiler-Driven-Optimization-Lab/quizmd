@@ -65,6 +65,28 @@ pub struct Options {
     /// What the heading shows, by name: `course`, `term`, `date`,
     /// `instructor`, `version`, and any other a template asks for.
     pub fields: BTreeMap<String, String>,
+    /// The quiz's own directory, from the root. With it, the path of an
+    /// image in a question included from another directory is written as
+    /// the way there from the quiz, which is where the export is read from.
+    pub dir: Option<String>,
+}
+
+/// The path of an image as the export names it: `url` is written in a file
+/// of `dir` (the quiz's own when unset), or from the root when it starts
+/// with `/`; the result is from the quiz's directory.
+pub(crate) fn image_path(opts: &Options, dir: Option<&str>, url: &str) -> String {
+    let Some(home) = opts.dir.as_deref() else { return url.to_string() };
+    let (base, rest) = match url.strip_prefix('/') {
+        Some(rest) => ("", rest),
+        None => (dir.unwrap_or(home), url),
+    };
+    let parts = |p: &str| p.split('/').filter(|s| !s.is_empty() && *s != ".").map(str::to_string).collect::<Vec<_>>();
+    let (from, to) = (parts(home), parts(base));
+    let same = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut out: Vec<String> = vec!["..".to_string(); from.len() - same];
+    out.extend(to[same..].iter().cloned());
+    out.push(rest.to_string());
+    out.join("/")
 }
 
 impl Options {

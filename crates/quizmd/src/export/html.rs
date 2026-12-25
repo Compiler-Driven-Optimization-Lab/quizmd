@@ -32,13 +32,29 @@ fn sanitize(html: &str) -> String {
 struct Page<'a> {
     r: &'a dyn Renderer,
     math: Cell<bool>,
+    opts: &'a Options,
 }
 
 impl Page<'_> {
+    /// Names each image that is a file by its way from the quiz.
+    fn images(&self, html: &str, dir: Option<&str>) -> String {
+        if self.opts.dir.is_none() || !html.contains("<img") {
+            return html.to_string();
+        }
+        static SRC: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r#"(<img\b[^>]*?\bsrc=")([^"]*)"#).unwrap());
+        SRC.replace_all(html, |c: &regex::Captures| {
+            let url = &c[2];
+            let file = !url.starts_with('#') && !url.starts_with("//") && url::Url::parse(url).is_err();
+            format!("{}{}", &c[1], if file { super::look::image_path(self.opts, dir, url) } else { url.to_string() })
+        })
+        .into_owned()
+    }
+
     /// Renders Markdown, with math left for MathJax and blanks as lines.
     fn md(&self, text: &str, dir: Option<&str>) -> Result<String> {
         let (protected, spans) = protect(text);
         let html = sanitize(&self.r.fragment(&protected, dir)?);
+        let html = self.images(&html, dir);
         let html = restore(&html, &spans, |s| {
             if s.math {
                 self.math.set(true);
@@ -57,7 +73,7 @@ impl Page<'_> {
 pub fn html(quiz: &Quiz, r: &dyn Renderer, opts: &Options) -> Result<Output> {
     let solutions = opts.solutions;
     let sheet = sheet(quiz, opts)?;
-    let page = Page { r, math: Cell::new(false) };
+    let page = Page { r, math: Cell::new(false), opts };
     let fields = opts.all_fields();
     let spans = |names: &[&str]| -> String {
         names

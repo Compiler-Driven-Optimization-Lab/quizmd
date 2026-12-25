@@ -377,6 +377,9 @@ fn question(id: &str, it: &Item, c: &mut Converter) -> std::result::Result<Node,
             if is_true(field(props, "restrict_types")) {
                 c.warn(Code::UploadLimitDropped, format!("file types are not restricted in QTI (Canvas allows {})", str(field(props, "allowed_types"))));
             }
+            if V2.get() && is_true(field(data, "restrict_count")) {
+                c.warn(Code::UploadLimitDropped, format!("the number of uploads is not limited in QTI (Canvas allows {})", str(field(data, "files_count"))));
+            }
         }
 
         "matching" => {
@@ -656,11 +659,14 @@ fn formula(q: &mut Parts, value: &Value, points: f64, c: &mut Converter) -> std:
     }
     if str(field(numeric, "type")) == "marginOfError" {
         let margin = json!({"type": "marginOfError", "value": "0", "margin": field(numeric, "margin"), "margin_type": field(numeric, "margin_type")});
-        cond = numeric_condition(&margin, variable("RESPONSE")).map_err(ItemError::Invalid)?;
-        cond.kids[1] = variable("ANSWER").into();
         if V2.get() {
             // The tolerance is measured from the first operand: the answer.
-            cond.kids.swap(0, 1);
+            let mode = if str(field(numeric, "margin_type")) == "percent" { "relative" } else { "absolute" };
+            let m = str(field(numeric, "margin"));
+            cond = el("equal", &[("toleranceMode", mode), ("tolerance", &format!("{m} {m}"))]).add(variable("ANSWER")).add(variable("RESPONSE"));
+        } else {
+            cond = numeric_condition(&margin, variable("RESPONSE")).map_err(ItemError::Invalid)?;
+            cond.kids[1] = variable("ANSWER").into();
         }
     }
     q.processing.push(if_then(cond, vec![set_score(points)]));

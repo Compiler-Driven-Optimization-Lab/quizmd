@@ -95,6 +95,17 @@ impl Project {
             }
         }
         let p: Project = toml::from_str(src).map_err(|e| Error::new(e.message().to_string()))?;
+        if let Some(style) = p.export.style.as_deref().filter(|s| crate::export::Style::parse(s).is_none()) {
+            return Err(Error::new(format!("export.style is one of {}, not {style:?}", crate::export::Style::NAMES.join(", "))));
+        }
+        for (name, target) in [("typst", &p.export.typst), ("latex", &p.export.latex)] {
+            if target.css.is_some() {
+                return Err(Error::new(format!("export.{name}.css: a stylesheet is for export.html")));
+            }
+        }
+        if let Some(name) = p.export.fields.keys().find(|k| !crate::export::field_name(k)) {
+            return Err(Error::new(format!("export.fields.{name}: a field's name is lower-case letters and hyphens")));
+        }
         if let Some(name) = p.export.fields.iter().find(|(_, v)| scalar(v).is_none()).map(|(k, _)| k) {
             return Err(Error::new(format!("export.fields.{name} must be text, a number or true/false")));
         }

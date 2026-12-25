@@ -169,7 +169,7 @@ fn export_errors_are_diagnostics() {
     write(dir.path(), "s.quiz.md", "---\ntitle: T\n---\n\n1.  Short?\nAnswer: a\nSolution: see [x](file:nope)\n");
     let out = quizmd(dir.path(), &["export", "s.quiz.md", "--to", "html", "--solutions"]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(text(&out.stderr).contains("s.quiz.md: error[export]"), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("s.quiz.md: error[link]"), "{}", text(&out.stderr));
 }
 
 #[cfg(unix)]
@@ -236,4 +236,42 @@ fn presentation() {
     let out = quizmd(dir.path(), &["check", "q.quiz.md"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(text(&out.stderr).contains("written for quizmd 2.9"), "{}", text(&out.stderr));
+}
+
+/// What the documentation pass found: a formula's percent tolerance in
+/// QTI 2.1, the count limit of an upload, images in included files, and
+/// TeX's other spelling of a backslash.
+#[test]
+fn exports_of_included_images_formulas_and_math() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "quizmd.toml", "");
+    write(dir.path(), "bank/one.question.md", "1.  See ![fig](img/y.png) and ![r](/bank/img/y.png)\nAnswer: a\n");
+    write(
+        dir.path(),
+        "quizzes/m.quiz.md",
+        "---\ntitle: M\n---\n\nInclude: /bank/one.question.md\n\n2.  Own ![o](o.png) $^^5cinput{/etc/hostname}$\nAnswer: b\n\n3.  Twice `a`?\nFormula: a * 2\nVar: a from 1 to 5\nTolerance: 1%\n\n4.  Up\nUpload: pdf\nMax files: 2\n",
+    );
+    let latex = text(&quizmd(dir.path(), &["export", "quizzes/m.quiz.md", "--to", "latex"]).stdout);
+    assert_eq!(latex.matches("{../bank/img/y.png}").count(), 2, "{latex}");
+    assert!(latex.contains("{o.png}") && !latex.contains("$^^5c"), "{latex}");
+    let typst = text(&quizmd(dir.path(), &["export", "quizzes/m.quiz.md", "--to", "typst"]).stdout);
+    assert_eq!(typst.matches("#image(\"../bank/img/y.png\"").count(), 2, "{typst}");
+    let html = text(&quizmd(dir.path(), &["export", "quizzes/m.quiz.md", "--to", "html"]).stdout);
+    assert_eq!(html.matches("src=\"../bank/img/y.png\"").count(), 2, "{html}");
+    assert!(html.contains("src=\"o.png\""));
+
+    let out = quizmd(dir.path(), &["export", "quizzes/m.quiz.md", "--to", "qti-2.1", "-o", "m.zip"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(text(&out.stderr).contains("the number of uploads is not limited in QTI"), "{}", text(&out.stderr));
+    let mut zip = zip::ZipArchive::new(fs::File::open(dir.path().join("m.zip")).unwrap()).unwrap();
+    let mut item = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("items/item-3.xml").unwrap(), &mut item).unwrap();
+    let flat: String = item.split_whitespace().collect::<Vec<_>>().join("");
+    assert!(flat.contains(r#"<equaltoleranceMode="relative"tolerance="11"><variableidentifier="ANSWER"/><variableidentifier="RESPONSE"/></equal>"#), "{item}");
+
+    // What is not a quiz, and what a format has no use for, is said.
+    assert_eq!(quizmd(dir.path(), &["export", "bank/one.question.md", "--to", "html"]).status.code(), Some(2));
+    assert_eq!(quizmd(dir.path(), &["export", "quizzes/m.quiz.md", "--to", "html", "--base-url", "https://x.example"]).status.code(), Some(2));
+    write(dir.path(), "quizmd.toml", "[export]\nstyle = \"fancy\"\n");
+    assert_eq!(quizmd(dir.path(), &["check", "quizzes/m.quiz.md"]).status.code(), Some(2));
 }

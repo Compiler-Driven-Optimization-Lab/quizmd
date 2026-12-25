@@ -21,9 +21,13 @@ pub enum Paper {
     Latex,
 }
 
-struct Writer {
+struct Writer<'a> {
     t: Paper,
     math: Cell<bool>,
+    opts: &'a Options,
+    /// The directory of the file whose text is being written, when it is
+    /// not the quiz's own.
+    dir: std::cell::RefCell<Option<String>>,
 }
 
 /// A URL as an argument of \href or \url: what TeX would read as markup
@@ -53,6 +57,10 @@ fn unsafe_math(tex: &str) -> bool {
         "directlua", "verbatiminput", "lstinputlisting", "includegraphics", "newread", "newwrite", "expandafter", "scantokens", "jobname",
         "endinput", "end", "begin", "loop", "href", "url",
     ];
+    // ^^5c is another spelling of a backslash, and so of any command.
+    if tex.contains("^^") {
+        return true;
+    }
     let mut rest = tex;
     while let Some(i) = rest.find('\\') {
         rest = &rest[i + 1..];
@@ -98,7 +106,7 @@ fn typst_string(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-impl Writer {
+impl Writer<'_> {
     /// Text that reads as itself.
     fn escape(&self, s: &str) -> String {
         let mut out = String::with_capacity(s.len());
@@ -247,15 +255,16 @@ impl Writer {
             }
             NodeValue::Image(link) => {
                 let alt = self.inner(node);
+                let path = if has_scheme(&link.url) { link.url.clone() } else { super::look::image_path(self.opts, self.dir.borrow().as_deref(), &link.url) };
                 // A paper exam holds only the images that are files beside it.
                 out.push_str(&match (typst, has_scheme(&link.url)) {
                     (_, true) if !web(&link.url) => self.escape(&format!("[image: {}]", alt_text(node))),
                     (true, true) => format!("#link({})[{alt}];", typst_string(&link.url)),
                     // A path that TeX would read as more than a path is not included.
                     (_, false) if link.url.chars().any(|c| r"\{}%#^~$&".contains(c) || c.is_control()) => self.escape(&format!("[image: {}]", alt_text(node))),
-                    (true, false) => format!("#image({}, width: 80%);", typst_string(&link.url)),
+                    (true, false) => format!("#image({}, width: 80%);", typst_string(&path)),
                     (false, true) => format!("\\url{{{}}}", latex_url(&link.url)),
-                    (false, false) => format!("\\includegraphics[width=0.8\\linewidth]{{{}}}", link.url),
+                    (false, false) => format!("\\includegraphics[width=0.8\\linewidth]{{{}}}", path),
                 });
             }
             NodeValue::HtmlBlock(_) | NodeValue::HtmlInline(_) => {}
@@ -303,7 +312,7 @@ impl Writer {
 pub fn paper(quiz: &Quiz, t: Paper, opts: &Options) -> Result<Output> {
     let solutions = opts.solutions;
     let sheet = sheet(quiz, opts)?;
-    let w = Writer { t, math: Cell::new(false) };
+    let w = Writer { t, math: Cell::new(false), opts, dir: Default::default() };
     let typst = t == Paper::Typst;
     let points = |p: f64| format!("{} point{}", float(p), if p == 1.0 { "" } else { "s" });
     let mut b = String::new();
@@ -322,13 +331,15 @@ pub fn paper(quiz: &Quiz, t: Paper, opts: &Options) -> Result<Output> {
         match block {
             Block::PoolStart(note) => b.push_str(&if typst { format!("#quiz-pool[{}]\n\n", w.escape(note)) } else { format!("\\quizpool{{{}}}\n\n", w.escape(note)) }),
             Block::PoolEnd => b.push_str(if typst { "#quiz-pool-end()\n\n" } else { "\\quizpoolend\n\n" }),
-            Block::Text { title, body, .. } => {
+            Block::Text { title, body, dir } => {
+                *w.dir.borrow_mut() = dir.clone();
                 if !title.is_empty() {
                     b.push_str(&if typst { format!("#quiz-text-title[{}]\n\n", w.escape(title)) } else { format!("\\quiztexttitle{{{}}}\n\n", w.escape(title)) });
                 }
                 b.push_str(&format!("{}\n\n", w.md(body)));
             }
-            Block::Question { number, points: p, parts, .. } => {
+            Block::Question { number, points: p, parts, dir } => {
+                *w.dir.borrow_mut() = dir.clone();
                 let worth = w.escape(&points(*p));
                 b.push_str(&if typst { format!("#quiz-question({number}, [{worth}])[\n") } else { format!("\\begin{{quizquestion}}{{{number}}}{{{worth}}}\n") });
                 for part in parts {
