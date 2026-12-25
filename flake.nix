@@ -27,7 +27,7 @@
       });
 
       devShells = forAll (pkgs: {
-        # `nix develop`, or `nix develop -c scripts/compile-papers.sh`.
+        # `nix develop path:.`, or `nix develop path:. -c scripts/compile-papers.sh`.
         default = pkgs.mkShell {
           packages = [
             # mitex reads the LaTeX math of a quiz; from nixpkgs, so that

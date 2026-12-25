@@ -3,27 +3,14 @@
 quizmd is one program, `quizmd`, with no files of its own to install
 beside it. Pick whichever of these suits you.
 
-## A prebuilt program, with cargo-binstall
-
-[cargo-binstall](https://github.com/cargo-bins/cargo-binstall) downloads
-the program for your system from this project's releases and puts it where
-Cargo puts programs (`~/.cargo/bin`).
-
-```bash
-cargo binstall --git https://github.com/Compiler-Driven-Optimization-Lab/quizmd quizmd-cli
-```
-
-The package is named `quizmd-cli`; the program it installs is `quizmd`.
-There are builds for Linux (x86-64 and ARM, static), macOS (Apple silicon
-and Intel) and Windows (x86-64). On any other system cargo-binstall
-compiles from source instead, which needs a Rust toolchain.
-
-## A prebuilt program, by hand
+## A prebuilt program
 
 Each release on the [releases page](https://github.com/Compiler-Driven-Optimization-Lab/quizmd/releases) has one archive per
 system, named `quizmd-VERSION-TARGET.tar.gz` (`.zip` for Windows), and a
-`SHA256SUMS` file. Each archive holds one directory with the program, the
-README and the specification.
+`SHA256SUMS` file. There are builds for Linux (x86-64 and ARM, static),
+macOS (Apple silicon and Intel) and Windows (x86-64). Each archive holds
+one directory with the program, the README, the licence and the
+specification.
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
@@ -35,33 +22,50 @@ tar xzf quizmd-2.2.0-x86_64-unknown-linux-musl.tar.gz
 
 Then move `quizmd` to a directory on your `PATH`.
 
-## From source, with Cargo
+## From a clone
 
-With a Rust toolchain ([rustup.rs](https://rustup.rs)):
+The rest start from a clone of the repository:
 
 ```bash
-cargo install --locked --git https://github.com/Compiler-Driven-Optimization-Lab/quizmd quizmd-cli
+git clone https://github.com/Compiler-Driven-Optimization-Lab/quizmd.git
 ```
 
-Or from a checkout:
+The repository uses SHA-256 object names, which Git reads from version
+2.29 on. Cargo and Nix do not yet read such a repository over the
+network, so `cargo install --git`, `cargo binstall --git` and Nix's
+`github:` references do not work with it; the commands below, run inside
+the clone, do.
+
+### With cargo-binstall
+
+[cargo-binstall](https://github.com/cargo-bins/cargo-binstall) downloads
+the program for your system from the releases and puts it where Cargo
+puts programs (`~/.cargo/bin`). It installs the release whose version the
+clone has; on a system with no build it compiles instead.
+
+```bash
+cargo binstall --manifest-path crates/quizmd-cli quizmd-cli
+```
+
+### With Cargo
+
+With a Rust toolchain ([rustup.rs](https://rustup.rs)):
 
 ```bash
 cargo install --locked --path crates/quizmd-cli
 ```
 
 `--locked` builds with the dependency versions the release was tested
-with.
+with. The package is named `quizmd-cli`; the program is `quizmd`.
 
-## With Nix
+### With Nix
 
-The repository is a flake whose default package is the program.
-
-```bash
-nix run github:Compiler-Driven-Optimization-Lab/quizmd -- --help
-```
+The repository is a flake whose default package is the program. Name it
+as a path, which Nix copies as it is, so do this in a fresh clone rather
+than one with a build directory:
 
 ```bash
-nix profile install github:Compiler-Driven-Optimization-Lab/quizmd
+nix profile install path:.
 ```
 
 ## Check the installation
@@ -89,7 +93,7 @@ need one of:
   pdflatex quiz.tex
   ```
 
-In a checkout, `nix develop` gives a shell with both, with `mitex`
+In a clone, `nix develop path:.` gives a shell with both, with `mitex`
 included, so that nothing is fetched while compiling.
 
 ## Updating and removing

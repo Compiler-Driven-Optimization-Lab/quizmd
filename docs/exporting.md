@@ -429,7 +429,7 @@ The repository's Nix flake provides a Typst with `mitex` and a TeX with
 the packages above:
 
 ```bash
-nix develop -c typst compile caches.typ
+nix develop path:. -c typst compile caches.typ
 ```
 
 `scripts/compile-papers.sh` compiles both paper exports of every example

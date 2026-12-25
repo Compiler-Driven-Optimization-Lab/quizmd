@@ -3,7 +3,7 @@
 # without --solutions, for every example quiz: the valid conformance
 # examples, those of examples/, and the 1.x fixtures after `quizmd migrate`.
 #
-#   nix develop -c scripts/compile-papers.sh [out-dir]
+#   nix develop path:. -c scripts/compile-papers.sh [out-dir]
 #
 # The flake provides typst (with the mitex package) and pdflatex. The PDFs
 # and the logs are left in out-dir (default: target/papers). Exits non-zero

@@ -42,12 +42,15 @@ The code is not formatted with rustfmt, and CI does not ask for it.
 Three checks need more than Cargo:
 
 ```bash
-nix develop -c scripts/compile-papers.sh
+nix develop path:. -c scripts/compile-papers.sh
 ```
 
 exports every example to Typst and LaTeX, with and without `--solutions`
 and in every style, compiles each one, and leaves the PDFs in
-`target/papers/`. The flake's shell has Typst with `mitex` and a LaTeX
+`target/papers/`. The flake is named as `path:.` because the repository
+uses SHA-256 object names, which Nix cannot read as a Git repository; Nix
+then copies the whole directory, so a large `target/` makes it slow. The
+flake's shell has Typst with `mitex` and a LaTeX
 with what the exports use.
 
 ```bash
@@ -146,7 +149,8 @@ To publish the two crates as well, set the repository variable
 `PUBLISH_TO_CRATES_IO` to `true` and add a `CARGO_REGISTRY_TOKEN` secret.
 The release workflow then publishes `quizmd`, then `quizmd-cli`. After
 that, `cargo install quizmd-cli` and `cargo binstall quizmd-cli` work
-without naming the repository.
+without a clone, which is the only way they work for a repository with
+SHA-256 object names.
 
 ## Stability
 

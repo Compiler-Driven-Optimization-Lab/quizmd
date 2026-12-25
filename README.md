@@ -54,22 +54,24 @@ between quizzes, and variables.
 
 ## Install
 
-With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), which
-downloads the command for your system from the releases:
+Download the archive for your system from the
+[releases page](https://github.com/Compiler-Driven-Optimization-Lab/quizmd/releases), unpack it, and put `quizmd` on your `PATH`.
+
+Or, from a clone of this repository, with a Rust toolchain:
 
 ```bash
-cargo binstall --git https://github.com/Compiler-Driven-Optimization-Lab/quizmd quizmd-cli
+cargo install --locked --path crates/quizmd-cli
 ```
 
-Or compile it, with a Rust toolchain:
+With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), the
+same clone gets you the prebuilt program instead of a compile:
 
 ```bash
-cargo install --locked --git https://github.com/Compiler-Driven-Optimization-Lab/quizmd quizmd-cli
+cargo binstall --manifest-path crates/quizmd-cli quizmd-cli
 ```
 
-Both install one program, `quizmd`. [docs/install.md](docs/install.md) has
-the other ways (an archive from the releases page, Nix, a checkout) and
-what the paper formats need to become PDFs.
+Each installs one program, `quizmd`. [docs/install.md](docs/install.md) has
+the details, Nix, and what the paper formats need to become PDFs.
 
 ## What it writes
 
