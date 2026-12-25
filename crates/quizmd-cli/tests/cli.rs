@@ -275,3 +275,89 @@ fn exports_of_included_images_formulas_and_math() {
     write(dir.path(), "quizmd.toml", "[export]\nstyle = \"fancy\"\n");
     assert_eq!(quizmd(dir.path(), &["check", "quizzes/m.quiz.md"]).status.code(), Some(2));
 }
+
+/// One editor session with `quizmd lsp`: open a quiz with mistakes, ask for
+/// the fix, completion, hover, the outline and formatting, and leave.
+#[test]
+fn language_server_session() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::{Command, Stdio};
+
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "bank/b.question.md", "1.  Inc?\nFeedbak: x\nAnswer: a\n");
+    let text = "---\ntitle: T\n---\n\nInclude: bank/b.question.md\n\n1.  Which é?\n*a) x\nb)  y\nFeedbak: no\n\n2.  Fill [[\nPoi\n";
+    write(dir.path(), "q.quiz.md", text);
+    let uri = format!("file://{}", dir.path().canonicalize().unwrap().join("q.quiz.md").display());
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_quizmd")).arg("lsp").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut to = child.stdin.take().unwrap();
+    let mut from = BufReader::new(child.stdout.take().unwrap());
+    let mut send = |m: serde_json::Value| {
+        let body = m.to_string();
+        write!(to, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        to.flush().unwrap();
+    };
+    let mut recv = || {
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            from.read_line(&mut line).unwrap();
+            if line.trim().is_empty() {
+                break;
+            }
+            if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = n.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        from.read_exact(&mut body).unwrap();
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap()
+    };
+    macro_rules! ask {
+        ($id:expr, $method:expr, $params:expr) => {{
+            send(serde_json::json!({"jsonrpc": "2.0", "id": $id, "method": $method, "params": $params}));
+            loop {
+                let m = recv();
+                if m["id"] == $id {
+                    break m["result"].clone();
+                }
+            }
+        }};
+    }
+    let init = ask!(1, "initialize", serde_json::json!({"capabilities": {}}));
+    assert_eq!(init["serverInfo"]["name"], "quizmd");
+    send(serde_json::json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
+    send(serde_json::json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": uri, "languageId": "quizmd", "version": 1, "text": text}}}));
+    let published = recv();
+    let found = published["params"]["diagnostics"].as_array().unwrap().clone();
+    let at = |code: &str, line: u64| found.iter().any(|d| d["code"] == code && d["range"]["start"]["line"] == line);
+    assert!(at("unknown-keyword", 9), "{found:?}");
+    // What the included file reports is on the line that includes it.
+    assert!(found.iter().any(|d| d["range"]["start"]["line"] == 4 && d["message"].as_str().unwrap().starts_with("bank/b.question.md:2: ")), "{found:?}");
+
+    let td = serde_json::json!({"uri": uri});
+    let fix = ask!(2, "textDocument/codeAction", serde_json::json!({"textDocument": td, "range": found[0]["range"], "context": {"diagnostics": found}}));
+    assert_eq!(fix[0]["edit"]["changes"][&uri][0]["newText"], "Feedback", "{fix}");
+    let labels = |v: &serde_json::Value| v.as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let keywords = ask!(3, "textDocument/completion", serde_json::json!({"textDocument": td, "position": {"line": 12, "character": 3}}));
+    assert!(labels(&keywords).contains(&"Points:".to_string()));
+    let modes = ask!(4, "textDocument/completion", serde_json::json!({"textDocument": td, "position": {"line": 11, "character": 11}}));
+    assert_eq!(labels(&modes), ["exact", "contains", "close", "regex", "select"]);
+    let keys = ask!(5, "textDocument/completion", serde_json::json!({"textDocument": td, "position": {"line": 1, "character": 0}}));
+    assert!(labels(&keys).contains(&"shuffle_answers".to_string()));
+    let hover = ask!(6, "textDocument/hover", serde_json::json!({"textDocument": td, "position": {"line": 4, "character": 2}}));
+    assert!(hover["contents"]["value"].as_str().unwrap().starts_with("**`Include:`**"), "{hover}");
+    let outline = ask!(7, "textDocument/documentSymbol", serde_json::json!({"textDocument": td}));
+    assert_eq!(outline[0]["name"], "Which é?");
+    assert_eq!(outline[0]["range"]["start"]["line"], 6);
+
+    let untidy = "---\ntitle: T\n---\n\n1. Which?\n*a) x\nb) y\n";
+    send(serde_json::json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": untidy}]}}));
+    assert_eq!(recv()["params"]["diagnostics"], serde_json::json!([]));
+    let edits = ask!(8, "textDocument/formatting", serde_json::json!({"textDocument": td, "options": {"tabSize": 4, "insertSpaces": true}}));
+    assert_eq!(edits[0]["newText"], "---\ntitle: T\n---\n\n1.  Which?\n*a) x\nb)  y\n");
+
+    ask!(9, "shutdown", serde_json::Value::Null);
+    send(serde_json::json!({"jsonrpc": "2.0", "method": "exit"}));
+    assert!(child.wait().unwrap().success());
+}

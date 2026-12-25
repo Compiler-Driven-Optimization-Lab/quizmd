@@ -28,7 +28,7 @@ pub struct Options {
     pub keep_html_comments: bool,
 }
 
-const FRONT_KEYS: &[&str] = &[
+pub(crate) const FRONT_KEYS: &[&str] = &[
     "quizmd",
     "title",
     "description",
@@ -44,7 +44,7 @@ const FRONT_KEYS: &[&str] = &[
     "keep_html_comments",
     "canvas",
 ];
-const CANVAS_KEYS: &[&str] = &["published", "points_possible", "grading_type", "group", "outcomes", "due_at", "unlock_at", "lock_at", "settings"];
+pub(crate) const CANVAS_KEYS: &[&str] = &["published", "points_possible", "grading_type", "group", "outcomes", "due_at", "unlock_at", "lock_at", "settings"];
 /// Where a 1.x front matter key went.
 const MOVED_KEYS: &[(&str, &str)] = &[
     ("instructions", "description"),

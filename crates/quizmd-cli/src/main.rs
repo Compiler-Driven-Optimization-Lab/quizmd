@@ -1,5 +1,7 @@
 //! `quizmd`: quizzes written as text, checked, formatted and exported.
 
+mod lsp;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -127,6 +129,12 @@ Without --write, the migrated file is printed.")]
     },
     /// Print the JSON Schema of what `export --to json` writes
     Schema,
+    /// Run the language server, for an editor
+    #[command(long_about = "Runs the quizmd language server on standard input and output, for an editor to start. \
+It reports what quizmd check reports as you type, formats, completes keywords, front matter keys and \
+blank modes, explains a keyword under the cursor, outlines a quiz's questions and offers the fix for \
+a misspelt keyword. docs/editors.md says how to set up an editor.")]
+    Lsp,
     /// Print a built-in template or stylesheet, to start your own from
     #[command(long_about = "Print a built-in template or stylesheet, to start your own from.\n\n\
 Save it, change it, and name it with export's --template (or --css), or in quizmd.toml under \
@@ -610,6 +618,10 @@ fn run(cli: Cli) -> Run<bool> {
         }
         Command::Schema => {
             println!("{}", export::schema());
+            Ok(true)
+        }
+        Command::Lsp => {
+            lsp::run().map_err(Fatal)?;
             Ok(true)
         }
         Command::Template { to, style } => {

@@ -349,7 +349,7 @@ fn split_bars(s: &str) -> Vec<String> {
     parts.iter().map(|p| p.trim().to_string()).collect()
 }
 
-const BLANK_MODES: &[&str] = &["exact", "contains", "close", "regex", "select"];
+pub(crate) const BLANK_MODES: &[&str] = &["exact", "contains", "close", "regex", "select"];
 
 /// Reads the inside of a 2.0 `[[...]]`. An error is a diagnostic code and
 /// its message.

@@ -274,3 +274,23 @@ pub fn summary(quiz: &Quiz) -> String {
     out.push_str(&format!("total {}\n", crate::gofmt::float(total_points(quiz))));
     out
 }
+
+/// The words of the format, for a tool that completes or explains them.
+pub struct Vocabulary {
+    /// Each keyword as written, without its colon, and whether text follows it.
+    pub keywords: Vec<(&'static str, bool)>,
+    /// The keys of front matter, and those under `canvas`.
+    pub front_matter: &'static [&'static str],
+    pub canvas: &'static [&'static str],
+    /// The modes of a blank: `[[mode: ...]]`.
+    pub blank_modes: &'static [&'static str],
+}
+
+pub fn vocabulary() -> Vocabulary {
+    Vocabulary {
+        keywords: lex::KEYWORDS.iter().map(|k| (k.1, k.2 != lex::Mode::None)).collect(),
+        front_matter: parse::FRONT_KEYS,
+        canvas: parse::CANVAS_KEYS,
+        blank_modes: crate::inline::BLANK_MODES,
+    }
+}
