@@ -129,6 +129,11 @@ Without --write, the migrated file is printed.")]
     },
     /// Print the JSON Schema of what `export --to json` writes
     Schema,
+    /// Print instructions for an AI agent that writes quizzes
+    #[command(long_about = "Prints a skill: instructions that teach an AI coding agent the quizmd format and how to \
+check, fix and export a quiz with this command. Save it where your agent reads skills, such as \
+.claude/skills/quizmd/SKILL.md, or paste it into the project's AGENTS.md. docs/agents.md says more.")]
+    Skill,
     /// Run the language server, for an editor
     #[command(long_about = "Runs the quizmd language server on standard input and output, for an editor to start. \
 It reports what quizmd check reports as you type, formats, completes keywords, front matter keys and \
@@ -618,6 +623,10 @@ fn run(cli: Cli) -> Run<bool> {
         }
         Command::Schema => {
             println!("{}", export::schema());
+            Ok(true)
+        }
+        Command::Skill => {
+            print!("{}", include_str!("skill.md"));
             Ok(true)
         }
         Command::Lsp => {

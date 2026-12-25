@@ -351,6 +351,27 @@ fn language_server_session() {
     assert_eq!(outline[0]["name"], "Which é?");
     assert_eq!(outline[0]["range"]["start"]["line"], 6);
 
+    // Highlighting: the first token is the front matter's key, a property.
+    let tokens = ask!(20, "textDocument/semanticTokens/full", serde_json::json!({"textDocument": td}));
+    assert_eq!(tokens["data"].as_array().unwrap()[..5], serde_json::json!([1, 0, 5, 5, 0]).as_array().unwrap()[..]);
+    let folds = ask!(21, "textDocument/foldingRange", serde_json::json!({"textDocument": td}));
+    assert!(folds.as_array().unwrap().contains(&serde_json::json!({"startLine": 6, "endLine": 9})), "{folds}");
+    let target = ask!(22, "textDocument/definition", serde_json::json!({"textDocument": td, "position": {"line": 4, "character": 3}}));
+    assert!(target[0]["uri"].as_str().unwrap().ends_with("/bank/b.question.md"), "{target}");
+
+    // A key is renamed where it is written and where an Include: picks it.
+    write(dir.path(), "quizmd.toml", "");
+    write(dir.path(), "bank/k.question.md", "1.  Keyed?\nKey: old-key\nAnswer: a\n");
+    write(dir.path(), "user.quiz.md", "---\ntitle: U\n---\n\nInclude: bank/k.question.md#old-key\n");
+    let key_uri = format!("file://{}", dir.path().canonicalize().unwrap().join("bank/k.question.md").display());
+    send(serde_json::json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": key_uri, "languageId": "quizmd", "version": 1, "text": "1.  Keyed?\nKey: old-key\nAnswer: a\n"}}}));
+    recv();
+    let renamed = ask!(23, "textDocument/rename", serde_json::json!({"textDocument": {"uri": key_uri}, "position": {"line": 1, "character": 6}, "newName": "new-key"}));
+    let changes = renamed["changes"].as_object().unwrap();
+    assert_eq!(changes.len(), 2, "{renamed}");
+    assert!(changes.iter().all(|(_, edits)| edits[0]["newText"] == "new-key"));
+    assert!(changes.keys().any(|u| u.ends_with("/user.quiz.md")));
+
     let untidy = "---\ntitle: T\n---\n\n1. Which?\n*a) x\nb) y\n";
     send(serde_json::json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": untidy}]}}));
     assert_eq!(recv()["params"]["diagnostics"], serde_json::json!([]));
@@ -360,4 +381,22 @@ fn language_server_session() {
     ask!(9, "shutdown", serde_json::Value::Null);
     send(serde_json::json!({"jsonrpc": "2.0", "method": "exit"}));
     assert!(child.wait().unwrap().success());
+}
+
+/// The skill an agent is given is the one in the repository, and the quiz
+/// it shows as valid is valid.
+#[test]
+fn the_agent_skill_teaches_a_valid_quiz() {
+    let dir = tempfile::tempdir().unwrap();
+    let skill = text(&quizmd(dir.path(), &["skill"]).stdout);
+    let kept = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../agents/skills/quizmd/SKILL.md")).unwrap();
+    assert_eq!(skill, kept, "agents/skills/quizmd/SKILL.md and crates/quizmd-cli/src/skill.md differ: copy one to the other");
+    assert!(skill.starts_with("---\nname: quizmd\ndescription: "));
+    let quiz: Vec<&str> = skill.lines().skip_while(|l| *l != "```text").skip(1).take_while(|l| *l != "```").collect();
+    write(dir.path(), "all.quiz.md", &(quiz.join("\n") + "\n"));
+    let out = quizmd(dir.path(), &["check", "--message-format", "json", "all.quiz.md"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert!(out.stdout.is_empty(), "the example has warnings: {}", text(&out.stdout));
+    let out = quizmd(dir.path(), &["fmt", "--check", "all.quiz.md"]);
+    assert_eq!(out.status.code(), Some(0), "the example is not in the canonical layout");
 }

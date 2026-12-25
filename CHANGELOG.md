@@ -3,6 +3,15 @@
 What each version of quizmd changed. A version that writes different bytes
 for the same quiz than the one before it says so under "Output".
 
+## Unreleased
+
+- The language server highlights (semantic tokens), folds questions and
+  pools, goes from an `Include:` line to its file and question, renames a
+  `Key:` across the project, and completes question files after
+  `Include:`.
+- `quizmd skill` prints a skill that teaches an AI agent the format and
+  the check-and-fix loop. [docs/agents.md](docs/agents.md).
+
 ## 2.1.0
 
 - `quizmd lsp`, a language server: diagnostics as you type, formatting,

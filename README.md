@@ -107,6 +107,7 @@ What a format cannot hold is a warning, not an error: the rest is written.
 | [docs/exporting.md](docs/exporting.md) | the seven formats and what each can hold |
 | [docs/styling.md](docs/styling.md) | styles, heading fields, seeds, and templates of your own |
 | [docs/editors.md](docs/editors.md) | editor support: the language server, VS Code, Neovim, Helix and others |
+| [docs/agents.md](docs/agents.md) | having an AI agent write and fix quizzes: `quizmd skill` and the machine-readable output |
 | [docs/diagnostics.md](docs/diagnostics.md) | every error and warning code, and its fix |
 | [docs/install.md](docs/install.md) | installing, and compiling the paper formats |
 | [docs/spec/quizmd-2.0.md](docs/spec/quizmd-2.0.md) | the format, exactly: the specification |

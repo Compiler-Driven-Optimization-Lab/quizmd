@@ -50,6 +50,7 @@ quizmd help     [COMMAND]
 | `schema` | Prints the JSON Schema of what `export --to json` writes. |
 | `template` | Prints a built-in template or stylesheet. |
 | `lsp` | Runs the language server, for an editor. |
+| `skill` | Prints instructions for an AI agent that writes quizzes. |
 | `help` | Prints help for `quizmd` or for one command. |
 
 `quizmd --help`, `quizmd -h`, `quizmd <COMMAND> --help` and
@@ -375,6 +376,13 @@ run by hand. It reports what `check` reports, for the text in the editor
 rather than the file on disk, and finds the root directory and the project
 file as `check` does. [editors.md](editors.md) says what it offers and how
 to set up an editor.
+
+## `quizmd skill`
+
+Prints a skill on standard output: a Markdown file that teaches an AI
+coding agent the format and how to check, fix and export a quiz with this
+command. It takes no options. [agents.md](agents.md) says where to save
+it.
 
 ## The project file
 

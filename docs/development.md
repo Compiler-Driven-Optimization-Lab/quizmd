@@ -12,6 +12,7 @@
 | `tests/fixtures/` | quizzes in the 1.x syntax |
 | `examples/` | a small course |
 | `editors/` | the VS Code extension, and the Neovim and Helix setups |
+| `agents/` | the skill for AI agents, which `quizmd skill` prints: keep it and `crates/quizmd-cli/src/skill.md` the same (a test says when they differ) |
 | `scripts/` | the checks that need tools beyond Cargo |
 
 Inside the library a quiz goes through separate stages. `v2::load` reads a

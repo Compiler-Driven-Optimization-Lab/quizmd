@@ -10,6 +10,7 @@ Start with the [guide](guide.md) if you are writing quizzes, and with the
 | [exporting.md](exporting.md) | The seven export formats, what each can hold, and what happens when one cannot |
 | [styling.md](styling.md) | How the HTML page and the paper exams look: styles, heading fields, seeds, templates |
 | [editors.md](editors.md) | Editor support: the language server (`quizmd lsp`) and how to set up VS Code, Neovim, Helix and others |
+| [agents.md](agents.md) | Working with AI agents: the skill that `quizmd skill` prints, and what a program can rely on |
 | [diagnostics.md](diagnostics.md) | Every error and warning code, what it means and how to fix it |
 | [install.md](install.md) | Installing quizmd, and what turns the paper formats into PDFs |
 | [migrating.md](migrating.md) | Coming from the 1.x syntax, `canvas-sync` or text2qti |
