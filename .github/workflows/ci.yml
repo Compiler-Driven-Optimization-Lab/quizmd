@@ -68,11 +68,53 @@ jobs:
             $quizmd export examples/caches/caches.quiz.md --to $format -o out/caches-$format.zip
             unzip -tq out/caches-$format.zip
           done
-          for format in canvas-yaml json html typst latex; do
-            $quizmd export examples/caches/caches.quiz.md --to $format --solutions -o out/caches.$format
+          for format in canvas-yaml json; do
+            $quizmd export examples/caches/caches.quiz.md --to $format -o out/caches.$format
+          done
+          for format in html typst latex; do
+            for style in plain exam compact; do
+              $quizmd export examples/caches/caches.quiz.md --to $format --style $style --solutions --seed 1 -o out/caches-$style.$format
+            done
           done
       - name: The schema in the repository is the one the command prints
         run: target/debug/quizmd schema | diff -u docs/spec/quiz.schema.json -
+
+  install:
+    name: cargo install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      # An install is what a user runs: a new compiler's warning is not its failure.
+      RUSTFLAGS: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install the command as the README says
+        shell: bash
+        run: cargo install --locked --path crates/quizmd-cli --root "$RUNNER_TEMP/quizmd"
+      - name: Run what was installed
+        shell: bash
+        run: |
+          quizmd="$RUNNER_TEMP/quizmd/bin/quizmd"
+          "$quizmd" --version
+          "$quizmd" check examples/caches/caches.quiz.md
+          "$quizmd" export examples/caches/caches.quiz.md --to html --style exam -o "$RUNNER_TEMP/caches.html"
+      - name: The library packages as a crate
+        if: runner.os == 'Linux'
+        run: cargo package --locked -p quizmd
+
+  dependencies:
+    name: Advisories and licences
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories licenses
 
   papers:
     name: Compile the Typst and LaTeX exports

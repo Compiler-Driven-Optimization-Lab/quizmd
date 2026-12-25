@@ -1,0 +1,17 @@
+# cargo deny check: the dependencies have no known vulnerability, none is
+# yanked, and each has a licence this project can be distributed under.
+[advisories]
+yanked = "deny"
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+    "Zlib",
+    "MPL-2.0",
+    "CC0-1.0",
+    "BSL-1.0",
+]

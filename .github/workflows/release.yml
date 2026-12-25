@@ -1,12 +1,18 @@
 name: Release
 
-# Pushing a tag named quizmd-X.Y (or quizmd-X.Y.Z) builds the command for
-# each platform and publishes a GitHub release with the archives, their
-# checksums and the JSON Schema. A tag with a hyphen after the version
-# (quizmd-2.1-rc1) is published as a pre-release.
+# Pushing a tag named quizmd-X.Y.Z, the version in Cargo.toml, builds the
+# command for each platform and publishes a GitHub release with the
+# archives, their checksums and the JSON Schema. Then it installs the
+# release with cargo binstall on each system, to see that it can be. A
+# version with a hyphen (quizmd-2.1.0-rc.1) is published as a pre-release.
+#
+# With the repository variable PUBLISH_TO_CRATES_IO set to true and the
+# secret CARGO_REGISTRY_TOKEN, the two crates are also published to
+# crates.io, which makes `cargo install quizmd-cli` and `cargo binstall
+# quizmd-cli` work without naming this repository.
 on:
   push:
-    tags: ["quizmd-[0-9]*"]
+    tags: ["quizmd-[0-9]+.[0-9]+.[0-9]+*"]
 
 permissions:
   contents: read
@@ -31,17 +37,23 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           version=${TAG#quizmd-}
-          cargo_version=$(cargo metadata --no-deps --format-version 1 --locked |
-            python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "quizmd"))')
-          # quizmd-2.0 is 2.0.0; quizmd-2.1-rc1 is 2.1.0-rc1.
-          base=${version%%-*}; pre=${version#"$base"}
-          case $base in *.*.*) ;; *) base=$base.0 ;; esac
-          if [ "$base$pre" != "$cargo_version" ]; then
-            echo "::error::tag $TAG means version $base$pre, but Cargo.toml says $cargo_version"
+          field() {
+            cargo metadata --no-deps --format-version 1 --locked |
+              python3 -c 'import json, sys; print(next(p[sys.argv[1]] for p in json.load(sys.stdin)["packages"] if p["name"] == "quizmd-cli"))' "$1"
+          }
+          cargo_version=$(field version)
+          # One spelling: the tag is quizmd- and the version, in full.
+          if [ "$version" != "$cargo_version" ]; then
+            echo "::error::the tag is $TAG, but Cargo.toml says version $cargo_version: tag quizmd-$cargo_version"
+            exit 1
+          fi
+          # cargo binstall looks for the archives under the repository Cargo.toml names.
+          if [ "$(field repository)" != "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" ]; then
+            echo "::error::Cargo.toml says repository = \"$(field repository)\", and this is $GITHUB_SERVER_URL/$GITHUB_REPOSITORY: cargo binstall would not find this release"
             exit 1
           fi
           echo "version=$version" >>"$GITHUB_OUTPUT"
-          if [ -n "$pre" ]; then echo "prerelease=true" >>"$GITHUB_OUTPUT"; else echo "prerelease=false" >>"$GITHUB_OUTPUT"; fi
+          case $version in *-*) echo "prerelease=true" >>"$GITHUB_OUTPUT" ;; *) echo "prerelease=false" >>"$GITHUB_OUTPUT" ;; esac
       - run: cargo test --workspace --locked
 
   build:
@@ -72,6 +84,8 @@ jobs:
       - name: Package
         shell: bash
         env:
+          # The name and the layout that [package.metadata.binstall] in
+          # crates/quizmd-cli/Cargo.toml describes: change them together.
           NAME: quizmd-${{ needs.verify.outputs.version }}-${{ matrix.target }}
           TARGET: ${{ matrix.target }}
         run: |
@@ -117,3 +131,43 @@ jobs:
           flags=(--title "quizmd ${TAG#quizmd-}" --generate-notes --verify-tag)
           if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
           gh release create "$TAG" dist/* "${flags[@]}"
+
+  binstall:
+    name: Install the release with cargo binstall (${{ matrix.os }})
+    needs: [verify, publish]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cargo-bins/cargo-binstall@main
+      # From this checkout's Cargo.toml, and only as a download: if the
+      # archives are not where it says, this fails instead of compiling.
+      - run: cargo binstall --no-confirm --force --manifest-path crates/quizmd-cli --strategies crate-meta-data quizmd-cli
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: The installed command is this version
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          test "$(quizmd --version)" = "quizmd $VERSION"
+          quizmd check examples/caches/caches.quiz.md
+
+  crates-io:
+    name: Publish to crates.io
+    needs: [verify, publish]
+    if: vars.PUBLISH_TO_CRATES_IO == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # The library first: the command depends on that version of it.
+      - run: cargo publish --locked -p quizmd
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      - run: cargo publish --locked -p quizmd-cli
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
