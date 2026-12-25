@@ -11,6 +11,7 @@
 | `tests/conformance/` | the specification's examples, each with what it must give |
 | `tests/fixtures/` | quizzes in the 1.x syntax |
 | `examples/` | a small course |
+| `editors/` | the VS Code extension, and the Neovim and Helix setups |
 | `scripts/` | the checks that need tools beyond Cargo |
 
 Inside the library a quiz goes through separate stages. `v2::load` reads a
@@ -99,6 +100,7 @@ on every pull request:
 | Examples and the command | checks and formats the examples, exports one to every format and style, compares the schema |
 | cargo install | installs the command with `cargo install` on Linux, macOS and Windows and runs it; packages the library as a crate |
 | Advisories and licences | `cargo deny` |
+| Build the VS Code extension | bundles and packages `editors/vscode`; the `.vsix` is kept as an artifact |
 | Compile the Typst and LaTeX exports | `scripts/compile-papers.sh`; the PDFs are kept as an artifact |
 
 Dependabot proposes updates of the crates and of the actions weekly.

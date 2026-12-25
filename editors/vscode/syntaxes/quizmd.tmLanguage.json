@@ -1,0 +1,202 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "quizmd",
+  "scopeName": "text.quizmd",
+  "patterns": [
+    {
+      "include": "#frontmatter"
+    },
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#fence"
+    },
+    {
+      "include": "#heading"
+    },
+    {
+      "include": "#keyword"
+    },
+    {
+      "include": "#question"
+    },
+    {
+      "include": "#choice"
+    },
+    {
+      "include": "#checkbox"
+    },
+    {
+      "include": "#numeric"
+    },
+    {
+      "include": "#inline"
+    }
+  ],
+  "repository": {
+    "frontmatter": {
+      "begin": "\\A---(yaml|toml)?\\s*$",
+      "end": "^---\\s*$",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.frontmatter.quizmd"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.frontmatter.quizmd"
+        }
+      },
+      "contentName": "meta.embedded.block.frontmatter",
+      "patterns": [
+        {
+          "include": "source.yaml"
+        }
+      ]
+    },
+    "comment": {
+      "begin": "<!--",
+      "end": "-->",
+      "name": "comment.block.html.quizmd"
+    },
+    "fence": {
+      "begin": "^(\\s*)(`{3,}|~{3,})\\s*([\\w-]*).*$",
+      "end": "^\\1\\2\\s*$",
+      "name": "markup.fenced_code.block.quizmd",
+      "beginCaptures": {
+        "3": {
+          "name": "entity.name.function.quizmd"
+        }
+      }
+    },
+    "heading": {
+      "match": "^#{1,6}\\s.*$",
+      "name": "markup.heading.quizmd"
+    },
+    "keyword": {
+      "match": "^(General\\sfeedback|True\\sor\\sfalse|Bottom\\slabel|Grader\\snotes|If\\sincorrect|Description|Points\\seach|Spell\\scheck|Distractor|If\\scorrect|Word\\scount|Canvas\\sid|Max\\sfiles|Max\\swords|Min\\swords|Rich\\stext|Tolerance|Top\\slabel|Category|End\\spool|Feedback|Solution|Variants|Display|Formula|Include|Scoring|Shuffle|Answer|Credit|Points|Upload|Essay|Match|Order|Title|Item|Pick|Pool|Tags|Text|Key|Var)(:)",
+      "captures": {
+        "1": {
+          "name": "keyword.control.quizmd"
+        },
+        "2": {
+          "name": "punctuation.separator.key-value.quizmd"
+        }
+      }
+    },
+    "question": {
+      "match": "^(\\d+\\.)(?=\\s)",
+      "captures": {
+        "1": {
+          "name": "entity.name.section.quizmd markup.bold.quizmd"
+        }
+      }
+    },
+    "choice": {
+      "match": "^(\\*?)([A-Za-z]\\))(?=\\s)",
+      "captures": {
+        "1": {
+          "name": "constant.language.correct.quizmd markup.inserted.quizmd"
+        },
+        "2": {
+          "name": "punctuation.definition.list.begin.quizmd"
+        }
+      }
+    },
+    "checkbox": {
+      "match": "^(\\[)([ xX])(\\])(?=\\s)",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.list.begin.quizmd"
+        },
+        "2": {
+          "name": "constant.language.correct.quizmd markup.inserted.quizmd"
+        },
+        "3": {
+          "name": "punctuation.definition.list.begin.quizmd"
+        }
+      }
+    },
+    "numeric": {
+      "match": "^(=)\\s+(.*)$",
+      "captures": {
+        "1": {
+          "name": "keyword.operator.quizmd"
+        },
+        "2": {
+          "name": "constant.numeric.quizmd"
+        }
+      }
+    },
+    "inline": {
+      "patterns": [
+        {
+          "match": "\\\\\\[\\[",
+          "name": "constant.character.escape.quizmd"
+        },
+        {
+          "begin": "\\[\\[",
+          "end": "\\]\\](?!\\])",
+          "name": "meta.blank.quizmd string.other.blank.quizmd",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.blank.begin.quizmd"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.blank.end.quizmd"
+            }
+          },
+          "patterns": [
+            {
+              "match": "\\G\\s*(exact|contains|regex|select|close\\s+\\d+)(:)",
+              "captures": {
+                "1": {
+                  "name": "keyword.other.blank-mode.quizmd"
+                }
+              }
+            },
+            {
+              "match": "\\\\\\|",
+              "name": "constant.character.escape.quizmd"
+            },
+            {
+              "match": "\\|",
+              "name": "punctuation.separator.quizmd"
+            },
+            {
+              "match": "(?<=\\||:|\\[)\\s*\\*",
+              "name": "constant.language.correct.quizmd"
+            }
+          ]
+        },
+        {
+          "match": "(`+)[^`]*\\1",
+          "name": "markup.inline.raw.quizmd"
+        },
+        {
+          "match": "\\$\\$[^$]+\\$\\$|\\$[^$\\s][^$]*\\$",
+          "name": "string.other.math.quizmd"
+        },
+        {
+          "match": "\\{\\{\\s*[\\w.-]+\\s*\\}\\}",
+          "name": "variable.other.quizmd"
+        },
+        {
+          "match": "\\*\\*[^*]+\\*\\*",
+          "name": "markup.bold.quizmd"
+        },
+        {
+          "match": "(?<![*\\w])\\*[^*\\s][^*]*\\*",
+          "name": "markup.italic.quizmd"
+        },
+        {
+          "match": "!?\\[[^\\]]*\\]\\([^)]*\\)",
+          "name": "markup.underline.link.quizmd"
+        }
+      ]
+    }
+  }
+}

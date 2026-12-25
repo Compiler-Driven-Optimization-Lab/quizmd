@@ -1,0 +1,18 @@
+# quizmd for Helix. Add this to ~/.config/helix/languages.toml, or to
+# .helix/languages.toml in a project.
+
+[language-server.quizmd]
+command = "quizmd"
+args = ["lsp"]
+
+[[language]]
+name = "quizmd"
+scope = "text.quizmd"
+file-types = [{ glob = "*.quiz.md" }, { glob = "*.question.md" }]
+roots = ["quizmd.toml"]
+block-comment-tokens = { start = "<!--", end = "-->" }
+indent = { tab-width = 4, unit = "    " }
+language-servers = ["quizmd"]
+# Markdown's highlighting, until quizmd has a grammar of its own.
+grammar = "markdown"
+auto-format = false

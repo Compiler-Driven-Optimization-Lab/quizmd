@@ -49,6 +49,7 @@ quizmd help     [COMMAND]
 | `migrate` | Rewrites 1.x files in the 2.0 syntax. |
 | `schema` | Prints the JSON Schema of what `export --to json` writes. |
 | `template` | Prints a built-in template or stylesheet. |
+| `lsp` | Runs the language server, for an editor. |
 | `help` | Prints help for `quizmd` or for one command. |
 
 `quizmd --help`, `quizmd -h`, `quizmd <COMMAND> --help` and
@@ -365,6 +366,15 @@ exported quiz gives it and what it must define. See [styling](styling.md).
 |---|---|---|
 | `--to` | `html`, `css`, `typst` or `latex` | What to print: the HTML page, its stylesheet, or the Typst or LaTeX template. Required. |
 | `--style` | `plain`, `exam` or `compact` | The built-in style to print it in. Default `plain`. |
+
+## `quizmd lsp`
+
+Runs the language server on standard input and output until the editor
+that started it says to stop. It takes no options and is not meant to be
+run by hand. It reports what `check` reports, for the text in the editor
+rather than the file on disk, and finds the root directory and the project
+file as `check` does. [editors.md](editors.md) says what it offers and how
+to set up an editor.
 
 ## The project file
 

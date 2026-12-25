@@ -116,6 +116,28 @@ jobs:
         with:
           command: check advisories licenses
 
+  editors:
+    name: Build the VS Code extension
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      - run: npm ci
+      - run: npm run bundle
+      - run: npm run package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vscode-extension
+          path: editors/vscode/*.vsix
+          retention-days: 14
+
   papers:
     name: Compile the Typst and LaTeX exports
     runs-on: ubuntu-latest

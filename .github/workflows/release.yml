@@ -118,6 +118,17 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the VS Code extension
+        working-directory: editors/vscode
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          npm ci
+          npm run bundle
+          npx vsce package --no-dependencies --out "../../dist/quizmd-vscode-${TAG#quizmd-}.vsix"
       - name: Add the schema and the checksums
         run: |
           cp docs/spec/quiz.schema.json dist/quiz.schema.json

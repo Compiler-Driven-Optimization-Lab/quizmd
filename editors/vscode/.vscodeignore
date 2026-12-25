@@ -1,0 +1,4 @@
+node_modules/**
+extension.src.js
+.gitignore
+package-lock.json

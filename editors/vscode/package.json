@@ -1,0 +1,84 @@
+{
+  "name": "quizmd",
+  "displayName": "quizmd",
+  "description": "Quizzes as plain text: checking as you type, formatting, completion and highlighting for .quiz.md and .question.md files.",
+  "version": "2.0.0",
+  "publisher": "quizmd",
+  "license": "MIT",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Compiler-Driven-Optimization-Lab/quizmd"
+  },
+  "engines": {
+    "vscode": "^1.82.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Formatters"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "languages": [
+      {
+        "id": "quizmd",
+        "aliases": [
+          "quizmd",
+          "Quiz"
+        ],
+        "filenamePatterns": [
+          "*.quiz.md",
+          "*.question.md"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "quizmd",
+        "scopeName": "text.quizmd",
+        "path": "./syntaxes/quizmd.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.frontmatter": "yaml"
+        }
+      }
+    ],
+    "configuration": {
+      "title": "quizmd",
+      "properties": {
+        "quizmd.path": {
+          "type": "string",
+          "default": "quizmd",
+          "description": "The quizmd program to run as the language server: a name on your PATH or a full path.",
+          "scope": "machine-overridable"
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "quizmd.restart",
+        "title": "quizmd: Restart the language server"
+      }
+    ],
+    "configurationDefaults": {
+      "[quizmd]": {
+        "editor.wordWrap": "on",
+        "editor.insertSpaces": true,
+        "editor.tabSize": 4
+      }
+    }
+  },
+  "scripts": {
+    "package": "vsce package --no-dependencies",
+    "bundle": "esbuild extension.src.js --bundle --platform=node --external:vscode --outfile=extension.js --minify"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.24.0"
+  }
+}

@@ -3,6 +3,14 @@
 What each version of quizmd changed. A version that writes different bytes
 for the same quiz than the one before it says so under "Output".
 
+## Unreleased
+
+- `quizmd lsp`, a language server: diagnostics as you type, formatting,
+  completion of keywords, front matter keys and blank modes, hover, an
+  outline of questions, and a quick fix for a misspelt keyword.
+- `editors/`: a VS Code extension with highlighting, and setups for Neovim
+  and Helix. [docs/editors.md](docs/editors.md) has the rest.
+
 ## 2.0.0
 
 The first release of the quizmd 2.0 format and of this tool.
